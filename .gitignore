@@ -9,3 +9,4 @@ cookies.txt
 config.json
 .api_key
 *.log
+*.err
