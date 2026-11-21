@@ -9,7 +9,7 @@ Cookie-сессия · streaming · настоящий tool calling · без up
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-🌐 **[English](README.md)** · **[Türkçe](README-tr.md)** · **[Русский](README-ru.md)**
+🌐 **[English](README.md)** · **[Türkçe](README-tr.md)**
 
 </div>
 
