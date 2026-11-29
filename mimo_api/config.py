@@ -92,14 +92,17 @@ class AppConfig:
     # Measured on /open-apis/react/chat: 102000 chars accepted, 103000 returns
     # "the text you sent is too long". The hard boundary is 102400 (100 KiB).
     max_query_chars: int = 100000  # ~1.5% margin under the measured 102400
-    # Uploaded files are only readable by MiMo Claw's file tools, not by the plain
-    # /bot/chat and /react/chat endpoints the proxy uses. Keep everything inline by
-    # default; the session conversation already keeps each query small.
-    upload_context: bool = False
+    # Upload the context layer as text file(s). The site's own upload path is used
+    # (presigned PUT + parse). Plain chat may not expose file contents to the model,
+    # so the inline path remains the automatic fallback.
+    upload_context: bool = True
     inline_query_chars: int = 100000  # same measured inline boundary
     # Site config advertises 1M-token context and 100 MB / 50 files per upload.
-    # Only used by the experimental upload path.
     max_context_chars: int = 1000000
+    # Split the context into several smaller documents. A chunk stays far below
+    # the 100 KiB inline query limit, and every part gets its own readable header.
+    chunk_size_chars: int = 50000
+    max_context_files: int = 20  # site allows 50; keep margin
     context_file_name: str = "context.txt"
     max_tool_result_chars: int = 100000  # per tool result; 1M-token upstream context
     tool_reminder: bool = True
@@ -305,6 +308,8 @@ def load_config() -> AppConfig:
         "MIMO_UPLOAD_CONTEXT": ("upload_context", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_INLINE_QUERY_CHARS": ("inline_query_chars", int),
         "MIMO_MAX_CONTEXT_CHARS": ("max_context_chars", int),
+        "MIMO_CHUNK_SIZE_CHARS": ("chunk_size_chars", int),
+        "MIMO_MAX_CONTEXT_FILES": ("max_context_files", int),
         "MIMO_CONTEXT_FILE_NAME": ("context_file_name", str),
         "MIMO_MAX_TOOL_RESULT_CHARS": ("max_tool_result_chars", int),
         "MIMO_TOOL_REMINDER": ("tool_reminder", lambda v: v.lower() in ("1", "true", "yes")),

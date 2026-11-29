@@ -36,13 +36,15 @@ Point OpenCode, Cline, Roo Code, Continue, LiteLLM or the OpenAI SDK at
 `http://127.0.0.1:8787/v1` and use any placeholder API key.
 
 MiMo is a chat product, not an API: it accepts one `query` string. The proxy
-sends the IDE/CLI system prompts and the user's prompt as that message; earlier
-turns and tool schemas stay in the same query (session reuse keeps it short).
-Tool calls are parsed out of the answer and returned in OpenAI format.
+sends the IDE/CLI system prompts and the user's prompt as that message. Earlier
+turns and tool schemas are uploaded as labelled text chunks (`[CONTEXT PART x/y]`)
+and listed in the site's `<mimo-files>` block. Tool calls are parsed out of the
+answer and returned in OpenAI format.
 
-Note: uploaded `.txt` files cannot be read by the plain `/bot/chat` and
-`/react/chat` endpoints — file reading only exists in MiMo Claw. Therefore
-`upload_context` is off by default.
+Note: plain `/bot/chat` and `/react/chat` may not expose uploaded file contents
+to the model (file tools exist only in MiMo Claw). If an upload fails, the proxy
+falls back to the inline path automatically. Set `upload_context: false` to stay
+inline only.
 
 ---
 
@@ -297,10 +299,12 @@ environment override.
 | `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0`/`disabled` off, `1`/`auto`, `2`/`enabled` forced |
 | `react_mode` | `MIMO_REACT_MODE` | `false` | force `/react/chat` (v3) instead of `/bot/chat` |
 | `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `100000` | measured inline limit is 102400 chars (100 KiB) |
-| `upload_context` | `MIMO_UPLOAD_CONTEXT` | `false` | experimental: upload history/tools to a file (plain chat cannot read it) |
+| `upload_context` | `MIMO_UPLOAD_CONTEXT` | `true` | upload history/tools as text files (falls back to inline on failure) |
 | `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `100000` | measured inline limit; the message itself is never compacted |
 | `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | file path cap (site: 1M tokens, 100 MB / 50 files) |
-| `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | name of that file |
+| `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | single file name; chunked into `context-01.txt`, ... |
+| `chunk_size_chars` | `MIMO_CHUNK_SIZE_CHARS` | `50000` | target chars per chunk (split on line boundaries) |
+| `max_context_files` | `MIMO_MAX_CONTEXT_FILES` | `20` | max chunks (site allows 50) |
 | `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `100000` | per tool-output cap |
 | `tool_reminder` | `MIMO_TOOL_REMINDER` | `true` | append an agent reminder to the last turn |
 | `cleanup_conversations` | `MIMO_CLEANUP_CONVERSATIONS` | `true` | delete expired / empty MiMo conversations |
@@ -511,8 +515,8 @@ state, not a proxy bug.
 
 **I get "Sorry, the text you sent is too long!".**
 The message (system + user prompt) is never compacted or moved into a file; the
-long part is the history/tool layer, which is already uploaded as `context.txt`.
-If the upload fails, only that layer is compacted for the inline fallback.
+long part is the history/tool layer, which is uploaded as chunked `context-*.txt`
+files. If an upload fails, only that layer is compacted for the inline fallback.
 Check the file path with `python scripts/live_upload_check.py`.
 
 **Does it support images or file attachments?**
@@ -535,8 +539,8 @@ conversation. Idle conversations are removed after `session_ttl_minutes`.
 
 - Images, audio and files are not uploaded; only text is forwarded.
 - One MiMo conversation is opened per chat session and reused across turns.
-- System/user message plus history/tools stay in the query. `upload_context: true` is
-  experimental because plain chat endpoints cannot read uploaded file contents.
+- System/user message stays in the query; history/tools are uploaded as chunked
+  `.txt` files by default. If the model cannot read them, the inline fallback is used.
 - `react_mode` is experimental; v2 auto-falls back to v3 when MiMo asks for it.
 - Site changes can rename endpoints or events; patch `mimo_api/mimo_client.py` (endpoints)
   and `mimo_api/stream.py` (event names).

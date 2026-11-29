@@ -31,7 +31,7 @@ import httpx
 
 from .config import CONFIG, WEB_SEARCH_MODES, parse_web_search
 from .errors import MiMoError, UploadError, UpgradeRequested, looks_too_long
-from .prompt import Prompt, attachment_block
+from .prompt import Prompt, attachment_block, chunk_name
 from .sse import SSEParser
 from .stream import StreamNormalizer, as_int
 
@@ -587,12 +587,19 @@ class MiMoClient:
         media: List[Dict[str, Any]] = []
         if attempt.kind == "file":
             assert isinstance(attempt.prompt, Prompt)
-            file_text, query_text = attempt.prompt.as_file(attempt.max_chars, CONFIG.context_file_name)
+            chunks, query_text = attempt.prompt.as_file(
+                attempt.max_chars,
+                CONFIG.context_file_name,
+                CONFIG.chunk_size_chars,
+                CONFIG.max_context_files,
+            )
             # Before any conversation exists, so a failed upload leaves nothing to clean up.
-            media = [await self._upload_text(CONFIG.context_file_name, file_text, model_name)]
-            # MiMo's own composer prepends this block; without it the model tries to
-            # "scrape" the file and moderation is more likely to reject the prompt.
-            query_text = query_text + "\n\n" + attachment_block(media[0])
+            media: List[Dict[str, Any]] = []
+            for index, chunk in enumerate(chunks):
+                file_name = chunk_name(CONFIG.context_file_name, index, len(chunks))
+                media.append(await self._upload_text(file_name, chunk, model_name))
+            # MiMo's own composer prepends this block; every uploaded part is listed.
+            query_text = query_text + "\n\n" + attachment_block(media)
             web_search = "disabled"  # the site switches web search off whenever files are attached
         else:
             query_text = attempt.inline_text()

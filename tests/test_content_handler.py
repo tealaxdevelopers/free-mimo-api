@@ -85,8 +85,8 @@ def test_prompt_splits_message_and_context_file():
     assert "read_file" in prompt.context and "[INSTRUCTION]" in prompt.context
     assert "You are a coding agent." not in prompt.context
 
-    file_text, query = prompt.as_file(300000, "context.txt")
-    assert file_text == prompt.context
+    chunks, query = prompt.as_file(300000, "context.txt")
+    assert chunks == [prompt.context]
     # The query is only the system + user message; the client adds the native
     # <mimo-files> block once the upload returns a real URL and size.
     assert query == prompt.message
@@ -95,10 +95,29 @@ def test_prompt_splits_message_and_context_file():
 
     from mimo_api.prompt import attachment_block
 
-    block = attachment_block({"name": "context.txt", "size": 123, "url": "doc-1"})
+    block = attachment_block([{"name": "context.txt", "size": 123, "url": "doc-1"}])
     assert block.startswith("<mimo-files> ") and block.endswith(" </mimo-files>")
     assert "Please download the files before answering" in block
     assert '"url": "doc-1"' in block
+
+
+def test_context_is_split_into_readable_labelled_chunks():
+    from mimo_api.prompt import Prompt, attachment_block, chunk_name
+
+    prompt = Prompt(message="go", context="".join(f"line-{i}\n" for i in range(500)))
+    chunks, query = prompt.as_file(1000000, "context.txt", chunk_size=1000, max_files=20)
+    assert len(chunks) > 1
+    assert all(part.startswith("[CONTEXT PART ") for part in chunks)
+    assert chunks[0].startswith("[CONTEXT PART 1/")
+    assert "line-0" in chunks[0] and "line-499" in chunks[-1]
+    assert query == "go"
+
+    names = [chunk_name("context.txt", i, len(chunks)) for i in range(len(chunks))]
+    assert names[0] == "context-01.txt"
+    media = [{"name": name, "size": len(part), "url": f"doc-{i}"} for i, (name, part) in enumerate(zip(names, chunks))]
+    block = attachment_block(media)
+    assert block.count('"name":') == len(chunks)
+    assert "Read every part completely" in block
 
 
 def test_only_newest_user_turn_is_the_message_older_turns_go_to_file():

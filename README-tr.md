@@ -37,14 +37,15 @@ placeholder string kullan.
 
 MiMo bir chat ürünüdür, API değil: tek bir `query` string'i kabul eder. Proxy
 IDE/CLI system prompt'larını ve kullanıcının prompt'unu **olduğu gibi mesaj**
-olarak gönderir; geçmiş turlar ve tool şemaları da aynı sorguda taşınır (oturum
-yeniden kullanıldığı için her tur kısa kalır). Cevaptaki tool çağrılarını ayıklar
-ve OpenAI formatında döndürür.
+olarak gönderir. Geçmiş turlar ve tool şemaları varsayılan olarak metin
+dosyalarına bölünerek yüklenir; her parça okunabilir bir `[CONTEXT PART x/y]`
+başlığı taşır ve hepsi sitenin `<mimo-files>` listesine girer. Cevaptaki tool
+çağrılarını ayıklar ve OpenAI formatında döndürür.
 
-Not: yüklenen `.txt` dosyalarını MiMo'nun düz `/bot/chat` ve `/react/chat`
-uçları okuyamaz; dosya okuma sadece **MiMo Claw** ajanında vardır. Bu yüzden
-`upload_context` varsayılan olarak kapalıdır. Açarsan dosya eki sitenin kendi
-`<mimo-files>` bloğuyla gönderilir ama model içeriği okuyamayabilir.
+Not: düz `/bot/chat` ve `/react/chat` uçlarında model yüklenen dosyanın içeriğini
+her zaman okuyamayabilir (dosya araçları sadece MiMo Claw'da var). Bu yüzden
+yükleme başarısız olursa proxy otomatik olarak satır içi yola düşer. Tamamen
+satır içi davranış için `upload_context: false` yap.
 
 ---
 
@@ -300,10 +301,12 @@ anahtarın bir ortam değişkeni karşılığı vardır.
 | `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0`/`disabled` kapalı, `1`/`auto`, `2`/`enabled` zorla |
 | `react_mode` | `MIMO_REACT_MODE` | `false` | `/bot/chat` yerine `/react/chat` (v3) zorla |
 | `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `100000` | ölçülen inline sınır 102400 karakter (100 KiB) |
-| `upload_context` | `MIMO_UPLOAD_CONTEXT` | `false` | deneysel: geçmiş/tool katmanını dosyaya yükle (düz chat uçları okuyamaz) |
+| `upload_context` | `MIMO_UPLOAD_CONTEXT` | `true` | geçmiş/tool katmanını metin dosyalarına yükle (başarısızsa inline'a düşer) |
 | `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `100000` | ölçülen inline sınır; mesajın kendisi sıkıştırılmaz |
-| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | dosya yolu sınırı (site: 1M token, 100 MB / 50 dosya) |
-| `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | o dosyanın adı |
+| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | toplam bağlam sınırı (site: 1M token, 100 MB / 50 dosya) |
+| `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | tek dosya adı; bölünürse `context-01.txt`, `context-02.txt` ... |
+| `chunk_size_chars` | `MIMO_CHUNK_SIZE_CHARS` | `50000` | her parçanın hedef boyutu (satır sınırında bölünür) |
+| `max_context_files` | `MIMO_MAX_CONTEXT_FILES` | `20` | en fazla parça sayısı (site 50'ye izin verir) |
 | `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `100000` | tool çıktısı başına sınır |
 | `tool_reminder` | `MIMO_TOOL_REMINDER` | `true` | son tura agent hatırlatması ekle |
 | `system_as_file` | `MIMO_SYSTEM_AS_FILE` | `false` | IDE/CLI system prompt'unu mesaj yerine dosyaya koy (moderasyon tetiklenirse) |
@@ -556,8 +559,8 @@ MiMo cookie oturumu aynı anda birden fazla chat akışını kaldırmaz.
 
 - Görsel, ses ve dosya yüklenmez; yalnızca metin iletilir.
 - Her OpenCode sohbeti bir MiMo konuşması açar; sonraki turlar aynı konuşmayı kullanır.
-- System/user mesajı ve geçmiş/tool katmanı query'de taşınır. `upload_context: true` deneyseldir;
-  düz chat uçları yüklenen dosyanın içeriğini okuyamadığı için varsayılan kapalıdır.
+- System/user mesajı query'de kalır; geçmiş/tool katmanı varsayılan olarak parçalı
+  `.txt` dosyalarına yüklenir. Yükleme okunamazsa satır içi yedek kullanılır.
 - `react_mode` deneyseldir; MiMo isterse v2 otomatik v3'e geçer.
 - Site değişiklikleri endpoint/olay adlarını değiştirebilir; müdahale noktaları
   `mimo_api/mimo_client.py` (endpoint'ler) ve `mimo_api/stream.py` (olay adları).

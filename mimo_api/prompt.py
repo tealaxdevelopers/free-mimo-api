@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, replace
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 COMPACT_MARKER = "[... earlier transcript compacted by proxy ...]\n"
 
@@ -28,16 +28,56 @@ SITE_FILE_PROMPT = (
 )
 
 
-def attachment_block(media: Dict[str, Any]) -> str:
-    """The site's native <mimo-files> wrapper for an uploaded context file."""
+def attachment_block(media: List[Dict[str, Any]]) -> str:
+    """The site's native <mimo-files> wrapper for every uploaded context file."""
     files = [{
-        "name": media.get("name") or "context.txt",
-        "size": media.get("size", 0),
-        "url": media.get("url") or media.get("fileUrl") or "",
+        "name": item.get("name") or "context.txt",
+        "size": item.get("size", 0),
+        "url": item.get("url") or item.get("fileUrl") or "",
         "type": "txt",
-    }]
-    payload = {"files": files, "prompt": SITE_FILE_PROMPT}
+    } for item in media]
+    prompt = SITE_FILE_PROMPT
+    if len(files) > 1:
+        prompt += " Read every part completely and in order; do not skip any file."
+    payload = {"files": files, "prompt": prompt}
     return "<mimo-files> " + json.dumps(payload, ensure_ascii=False) + " </mimo-files>"
+
+
+def chunk_name(base: str, index: int, total: int) -> str:
+    """`context.txt` for one file, `context-01.txt`, ... for several."""
+    if total <= 1:
+        return base
+    stem, dot, ext = base.rpartition(".")
+    if not dot:
+        stem, ext = base, "txt"
+    return f"{stem}-{index + 1:02d}.{ext}"
+
+
+def split_chunks(text: str, chunk_size: int, max_files: int) -> List[str]:
+    """Split on line boundaries into readable, independently labelled documents."""
+    if chunk_size <= 0 or len(text) <= chunk_size:
+        return [text]
+    lines = text.splitlines(keepends=True)
+    parts: List[str] = []
+    current: List[str] = []
+    length = 0
+    for line in lines:
+        if current and length + len(line) > chunk_size:
+            parts.append("".join(current))
+            current, length = [], 0
+        current.append(line)
+        length += len(line)
+    if current:
+        parts.append("".join(current))
+    if len(parts) > max_files:
+        # Too many pieces: keep the newest ones and mark what was dropped.
+        parts = parts[-max_files:]
+        parts[0] = COMPACT_MARKER + parts[0]
+    total = len(parts)
+    return [
+        f"[CONTEXT PART {index + 1}/{total}]\n{part}"
+        for index, part in enumerate(parts)
+    ]
 
 
 def compact(header_chars: int, text: str, max_chars: int) -> str:
@@ -82,17 +122,23 @@ class Prompt:
         context = "[CONTEXT]\n" + compact(len(self.message), self.context, max_chars)
         return "\n\n".join(part for part in (self.message, context, self.tail) if part)
 
-    def as_file(self, max_chars: int, name: str = "") -> Tuple[str, str]:
-        """(text of the file to upload, the message that stays inline).
+    def as_file(
+        self,
+        max_chars: int,
+        name: str = "",
+        chunk_size: int = 0,
+        max_files: int = 1,
+    ) -> Tuple[List[str], str]:
+        """(list of file texts to upload, the message that stays inline).
 
-        The client adds the site's native ``<mimo-files>`` block once the upload
-        returns its real URL/size, so no made-up pointer text is sent to MiMo.
+        The caller adds the site's native ``<mimo-files>`` block once uploads
+        return their real URLs/sizes, so no made-up pointer text is sent to MiMo.
         """
         context = self.context
         if len(context) > max_chars:
             keep = max(1000, max_chars - len(COMPACT_MARKER))
             context = COMPACT_MARKER + context[-keep:]
-        return context, self.message
+        return split_chunks(context, chunk_size, max_files), self.message
 
     def extended(self, extra: str) -> "Prompt":
         """The same prompt with more text appended to the closing instruction."""
