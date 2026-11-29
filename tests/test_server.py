@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -336,6 +337,54 @@ def test_session_reuses_one_mimo_conversation(monkeypatch):
     assert created == ["cid-123"]  # no second MiMo chat
     assert streams[1]["conversation_id"] == "cid-123"
     assert streams[1]["previous_dialogue_id"] == 7
+
+
+def test_batching_starts_only_at_max_files(monkeypatch):
+    from mimo_api.config import CONFIG
+    from mimo_api.prompt import Prompt
+
+    seen = []
+
+    async def fake_stream(query, **kwargs):
+        seen.append(query)
+        index = len(seen)
+        marker = "MIMO_DONE" if index == 3 else "MIMO_CONTINUE"
+        yield {"type": "content", "delta": f"part {index} {marker}"}
+        yield {"type": "finish", "finish_reason": "stop"}
+
+    monkeypatch.setattr(server.mimo_client, "stream_chat", fake_stream)
+    monkeypatch.setattr(CONFIG, "progress_batching", True)
+    monkeypatch.setattr(CONFIG, "max_context_files", 2)
+    monkeypatch.setattr(CONFIG, "chunk_size_chars", 60)
+
+    prep = {
+        "prompt": Prompt(message="go", context="x" * 500, needs_file=True),
+        "tools": [],
+        "upstream_model": "mimo-v2.6-pro",
+        "options": {},
+    }
+    events = []
+
+    async def collect_events():
+        async for event in server._upstream_events_batched(prep):
+            events.append(event)
+
+    asyncio.run(collect_events())
+    assert len(seen) == 3  # 9 chunks / MAX 2 -> batches of 2; stops on DONE
+    assert "[BATCH 1/5]" in seen[0].message
+    assert "[BATCH 3/5]" in seen[2].message
+    content = "".join(e.get("delta", "") for e in events if e.get("type") == "content")
+    assert "MIMO_CONTINUE" not in content and "MIMO_DONE" not in content
+    assert "part 1" in content and "part 3" in content
+
+
+def test_below_max_files_there_is_no_batching(monkeypatch):
+    from mimo_api.config import CONFIG
+    from mimo_api.prompt import Prompt
+
+    prompt = Prompt(message="go", context="short", needs_file=True)
+    # MAX 20: a single short context must stay a single upstream turn.
+    assert len(prompt.as_batches(CONFIG.max_context_files, CONFIG.chunk_size_chars)) == 1
 
 
 def test_responses_instructions_can_be_sent_as_inline_user_prompt(monkeypatch):

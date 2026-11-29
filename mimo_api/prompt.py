@@ -57,11 +57,17 @@ def split_chunks(text: str, chunk_size: int, max_files: int) -> List[str]:
     """Split on line boundaries into readable, independently labelled documents."""
     if chunk_size <= 0 or len(text) <= chunk_size:
         return [text]
-    lines = text.splitlines(keepends=True)
     parts: List[str] = []
     current: List[str] = []
     length = 0
-    for line in lines:
+    for line in text.splitlines(keepends=True):
+        # A single very long line (JSON, base64, a long query) must also split.
+        while len(line) > chunk_size:
+            if current:
+                parts.append("".join(current))
+                current, length = [], 0
+            parts.append(line[:chunk_size])
+            line = line[chunk_size:]
         if current and length + len(line) > chunk_size:
             parts.append("".join(current))
             current, length = [], 0
@@ -139,6 +145,33 @@ class Prompt:
             keep = max(1000, max_chars - len(COMPACT_MARKER))
             context = COMPACT_MARKER + context[-keep:]
         return split_chunks(context, chunk_size, max_files), self.message
+
+    def as_batches(self, max_files: int, chunk_size: int) -> List["Prompt"]:
+        """Split into batches of at most MAX files; only when the limit is exceeded."""
+        if not self.context:
+            return [self]
+        chunks = split_chunks(self.context, chunk_size, max_files * 100)
+        if len(chunks) <= max_files:
+            return [self]
+        batches: List["Prompt"] = []
+        for start in range(0, len(chunks), max_files):
+            part = chunks[start:start + max_files]
+            batches.append(replace(self, context="\n\n".join(part), needs_file=True))
+        return batches
+
+    def with_progress(self, index: int, total: int, inline_chars: int) -> "Prompt":
+        """Batch i/n: carry the batch text inline *and* as uploaded file(s)."""
+        if total <= 1:
+            return self
+        progress = (
+            f"[BATCH {index}/{total}]\n"
+            "More batches follow after this one. Reply with MIMO_CONTINUE (notes are allowed). "
+            "On the final batch, reply with MIMO_DONE followed by the complete answer."
+        )
+        message = f"{self.message}\n\n{progress}"
+        if self.context:
+            message += "\n\n[BATCH CONTEXT]\n" + compact(len(message), self.context, inline_chars)
+        return replace(self, message=message)
 
     def extended(self, extra: str) -> "Prompt":
         """The same prompt with more text appended to the closing instruction."""

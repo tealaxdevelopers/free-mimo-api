@@ -101,11 +101,17 @@ class AppConfig:
     upload_context: bool = True
     inline_query_chars: int = 100000  # same measured inline boundary
     # Site config advertises 1M-token context and 100 MB / 50 files per upload.
-    max_context_chars: int = 1000000
+    # 2M chars ~ 500k tokens, safely inside the model context.
+    max_context_chars: int = 2000000
     # Split the context into several smaller documents. A chunk stays far below
     # the 100 KiB inline query limit, and every part gets its own readable header.
     chunk_size_chars: int = 50000
     max_context_files: int = 20  # site allows 50; keep margin
+
+    # Progressive delivery: only when the context exceeds MAX files, send it in
+    # batches of MAX files each (20/20, 20/20, ...). Each batch goes both inline
+    # and as uploaded files; the model signals MIMO_CONTINUE until MIMO_DONE.
+    progress_batching: bool = True
     context_file_name: str = "context.txt"
     max_tool_result_chars: int = 100000  # per tool result; 1M-token upstream context
     tool_reminder: bool = True
@@ -314,6 +320,7 @@ def load_config() -> AppConfig:
         "MIMO_MAX_CONTEXT_CHARS": ("max_context_chars", int),
         "MIMO_CHUNK_SIZE_CHARS": ("chunk_size_chars", int),
         "MIMO_MAX_CONTEXT_FILES": ("max_context_files", int),
+        "MIMO_PROGRESS_BATCHING": ("progress_batching", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_CONTEXT_FILE_NAME": ("context_file_name", str),
         "MIMO_MAX_TOOL_RESULT_CHARS": ("max_tool_result_chars", int),
         "MIMO_TOOL_REMINDER": ("tool_reminder", lambda v: v.lower() in ("1", "true", "yes")),

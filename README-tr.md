@@ -304,7 +304,8 @@ anahtarın bir ortam değişkeni karşılığı vardır.
 | `fastchat_max_query_chars` | `MIMO_FASTCHAT_MAX_QUERY_CHARS` | `48000` | UltraSpeed/fastchat sınırı 49152 karakter (48 KiB) |
 | `upload_context` | `MIMO_UPLOAD_CONTEXT` | `true` | geçmiş/tool katmanını metin dosyalarına yükle (başarısızsa inline'a düşer) |
 | `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `100000` | ölçülen inline sınır; mesajın kendisi sıkıştırılmaz |
-| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | toplam bağlam sınırı (site: 1M token, 100 MB / 50 dosya) |
+| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `2000000` | toplam bağlam sınırı (site: 1M token, 100 MB / 50 dosya) |
+| `progress_batching` | `MIMO_PROGRESS_BATCHING` | `true` | yalnızca MAX dosya sınırı aşılınca MAX'lık partilere böl, `MIMO_CONTINUE`/`MIMO_DONE` takip et |
 | `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | tek dosya adı; bölünürse `context-01.txt`, `context-02.txt` ... |
 | `chunk_size_chars` | `MIMO_CHUNK_SIZE_CHARS` | `50000` | her parçanın hedef boyutu (satır sınırında bölünür) |
 | `max_context_files` | `MIMO_MAX_CONTEXT_FILES` | `20` | en fazla parça sayısı (site 50'ye izin verir) |

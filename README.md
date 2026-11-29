@@ -302,7 +302,8 @@ environment override.
 | `fastchat_max_query_chars` | `MIMO_FASTCHAT_MAX_QUERY_CHARS` | `48000` | UltraSpeed/fastchat limit is 49152 chars (48 KiB) |
 | `upload_context` | `MIMO_UPLOAD_CONTEXT` | `true` | upload history/tools as text files (falls back to inline on failure) |
 | `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `100000` | measured inline limit; the message itself is never compacted |
-| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | file path cap (site: 1M tokens, 100 MB / 50 files) |
+| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `2000000` | context cap (site: 1M tokens, 100 MB / 50 files) |
+| `progress_batching` | `MIMO_PROGRESS_BATCHING` | `true` | only above MAX files: send MAX-sized batches, track `MIMO_CONTINUE`/`MIMO_DONE` |
 | `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | single file name; chunked into `context-01.txt`, ... |
 | `chunk_size_chars` | `MIMO_CHUNK_SIZE_CHARS` | `50000` | target chars per chunk (split on line boundaries) |
 | `max_context_files` | `MIMO_MAX_CONTEXT_FILES` | `20` | max chunks (site allows 50) |
