@@ -38,6 +38,7 @@
   "include_reasoning_nonstream": true,
   "emit_reasoning_stream": true,
   "emit_reasoning_alias": true,
+  "responses_instructions_as_user": false,
   "request_timeout": 300,
   "connect_timeout": 20,
   "max_retries": 2

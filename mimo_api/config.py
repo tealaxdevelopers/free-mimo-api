@@ -103,6 +103,10 @@ class AppConfig:
     context_file_name: str = "context.txt"
     max_tool_result_chars: int = 100000  # per tool result; 1M-token upstream context
     tool_reminder: bool = True
+    # Responses API: send `instructions` inside the newest user message instead
+    # of as a system message. Keeps it in the inline prompt, never in a file.
+    responses_instructions_as_user: bool = False
+
     # Append incoming request headers/fingerprints to .debug_requests.log for diagnosis.
     debug_requests: bool = False
 
@@ -306,6 +310,9 @@ def load_config() -> AppConfig:
         "MIMO_TOOL_REMINDER": ("tool_reminder", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_SYSTEM_AS_FILE": ("system_as_file", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_DEBUG_REQUESTS": ("debug_requests", lambda v: v.lower() in ("1", "true", "yes")),
+        "MIMO_RESPONSES_INSTRUCTIONS_AS_USER": (
+            "responses_instructions_as_user", lambda v: v.lower() in ("1", "true", "yes")
+        ),
         "MIMO_CLEANUP_CONVERSATIONS": ("cleanup_conversations", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_SESSION_CONVERSATIONS": ("session_conversations", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_SESSION_TTL_MINUTES": ("session_ttl_minutes", int),

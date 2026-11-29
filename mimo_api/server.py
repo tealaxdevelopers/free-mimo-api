@@ -695,11 +695,25 @@ async def responses_shim(request: Request, auth=Depends(verify_api_key)):
     if isinstance(raw_input, str):
         messages: List[Dict[str, Any]] = [{"role": "user", "content": raw_input}]
     elif isinstance(raw_input, list):
-        messages = raw_input
+        messages = list(raw_input)
     else:
         messages = []
     if body.get("instructions"):
-        messages = [{"role": "system", "content": str(body["instructions"])}] + messages
+        instructions = str(body["instructions"])
+        if CONFIG.responses_instructions_as_user:
+            # Merge into the newest user turn: build_prompt keeps that turn in
+            # the inline message, while earlier user turns would go to the file.
+            for index in range(len(messages) - 1, -1, -1):
+                msg = messages[index]
+                if isinstance(msg, dict) and msg.get("role") == "user":
+                    content = msg.get("content")
+                    text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+                    messages[index] = {**msg, "content": instructions + "\n\n" + text}
+                    break
+            else:
+                messages.append({"role": "user", "content": instructions})
+        else:
+            messages = [{"role": "system", "content": instructions}] + messages
 
     chat_body = {
         "model": body.get("model") or CONFIG.default_model,

@@ -313,6 +313,7 @@ environment override.
 | `include_reasoning_nonstream` | `MIMO_INCLUDE_REASONING` | `true` | add reasoning fields to non-stream replies |
 | `emit_reasoning_stream` | `MIMO_EMIT_REASONING_STREAM` | `true` | stream thinking deltas for every model |
 | `emit_reasoning_alias` | `MIMO_EMIT_REASONING_ALIAS` | `true` | send `reasoning` alongside `reasoning_content` |
+| `responses_instructions_as_user` | `MIMO_RESPONSES_INSTRUCTIONS_AS_USER` | `false` | inline `/v1/responses` `instructions` into the newest user message instead of a system message |
 | `request_timeout` | `MIMO_REQUEST_TIMEOUT` | `300` | upstream timeout, seconds |
 | `max_retries` | `MIMO_MAX_RETRIES` | `2` | retries on transport / 429 / 5xx |
 | `proxy` | `MIMO_PROXY` | `null` | HTTP proxy for upstream |

@@ -317,6 +317,7 @@ anahtarın bir ortam değişkeni karşılığı vardır.
 | `include_reasoning_nonstream` | `MIMO_INCLUDE_REASONING` | `true` | non-stream cevaba reasoning alanlarını ekle |
 | `emit_reasoning_stream` | `MIMO_EMIT_REASONING_STREAM` | `true` | stream'de thinking delta'larını gönder (tüm modeller) |
 | `emit_reasoning_alias` | `MIMO_EMIT_REASONING_ALIAS` | `true` | `reasoning_content` yanında `reasoning` alanını da gönder |
+| `responses_instructions_as_user` | `MIMO_RESPONSES_INSTRUCTIONS_AS_USER` | `false` | `/v1/responses` içindeki `instructions` alanını system yerine son kullanıcı mesajına inline ekle |
 | `request_timeout` | `MIMO_REQUEST_TIMEOUT` | `300` | upstream timeout, saniye |
 | `max_retries` | `MIMO_MAX_RETRIES` | `2` | transport / 429 / 5xx tekrar sayısı |
 | `proxy` | `MIMO_PROXY` | `null` | upstream HTTP proxy |

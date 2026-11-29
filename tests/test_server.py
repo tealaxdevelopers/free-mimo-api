@@ -338,6 +338,42 @@ def test_session_reuses_one_mimo_conversation(monkeypatch):
     assert streams[1]["previous_dialogue_id"] == 7
 
 
+def test_responses_instructions_can_be_sent_as_inline_user_prompt(monkeypatch):
+    captured = []
+
+    async def fake_check(force=False):
+        return {}
+
+    async def fake_stream(query, **kwargs):
+        yield {"type": "content", "delta": "ok"}
+        yield {"type": "finish", "finish_reason": "stop"}
+
+    original_prepare = server._prepare
+
+    def spy(body, messages=None):
+        captured.append(messages if messages is not None else body.get("messages"))
+        return original_prepare(body, messages=messages)
+
+    monkeypatch.setattr(server.mimo_client, "check_auth", fake_check)
+    monkeypatch.setattr(server.mimo_client, "stream_chat", fake_stream)
+    monkeypatch.setattr(server, "_prepare", spy)
+    client = TestClient(server.app)
+    payload = {"instructions": "Be brief", "input": "merhaba"}
+
+    first = client.post("/v1/responses", json=payload)
+    assert first.status_code == 200
+    assert captured[-1][0]["role"] == "system"
+
+    from mimo_api.config import CONFIG
+
+    monkeypatch.setattr(CONFIG, "responses_instructions_as_user", True)
+    second = client.post("/v1/responses", json=payload)
+    assert second.status_code == 200
+    assert all(msg["role"] != "system" for msg in captured[-1])
+    assert "Be brief" in captured[-1][0]["content"]
+    assert "merhaba" in captured[-1][0]["content"]
+
+
 def test_greeting_has_no_tool_prompt_or_context():
     tools = [
         {"type": "function", "function": {"name": "grep", "parameters": {"type": "object"}}}
