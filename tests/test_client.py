@@ -440,6 +440,17 @@ def chat_bodies(upstream):
     return [body for path, body in upstream.requests if path == CONVERSATION["chat"]]
 
 
+def test_fastchat_uses_its_smaller_inline_budget(monkeypatch):
+    monkeypatch.setattr(CONFIG, "upload_context", False)
+    prompt = Prompt(message="hi", context="x" * 200000, needs_file=True)
+    client = MiMoClient()
+    plan = client._plan(prompt, CONFIG.fastchat_max_query_chars)
+    budgets = [attempt.max_chars for attempt in plan]
+    assert budgets[0] == CONFIG.fastchat_max_query_chars
+    assert all(budget <= CONFIG.fastchat_max_query_chars for budget in budgets)
+    assert max(len(attempt.inline_text()) for attempt in plan) <= CONFIG.fastchat_max_query_chars + 100
+
+
 def test_long_prompt_is_attached_as_a_context_file(monkeypatch):
     monkeypatch.setattr(CONFIG, "inline_query_chars", 5000)
     upstream = FakeUpstream({**upload_routes(), **chat_routes(answer("done"))})

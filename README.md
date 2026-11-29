@@ -298,7 +298,8 @@ environment override.
 | `enable_thinking` | `MIMO_ENABLE_THINKING` | `true` | request MiMo thinking |
 | `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0`/`disabled` off, `1`/`auto`, `2`/`enabled` forced |
 | `react_mode` | `MIMO_REACT_MODE` | `false` | force `/react/chat` (v3) instead of `/bot/chat` |
-| `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `100000` | measured inline limit is 102400 chars (100 KiB) |
+| `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `100000` | react inline limit is 102400 chars (100 KiB) |
+| `fastchat_max_query_chars` | `MIMO_FASTCHAT_MAX_QUERY_CHARS` | `48000` | UltraSpeed/fastchat limit is 49152 chars (48 KiB) |
 | `upload_context` | `MIMO_UPLOAD_CONTEXT` | `true` | upload history/tools as text files (falls back to inline on failure) |
 | `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `100000` | measured inline limit; the message itself is never compacted |
 | `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | file path cap (site: 1M tokens, 100 MB / 50 files) |

@@ -92,6 +92,9 @@ class AppConfig:
     # Measured on /open-apis/react/chat: 102000 chars accepted, 103000 returns
     # "the text you sent is too long". The hard boundary is 102400 (100 KiB).
     max_query_chars: int = 100000  # ~1.5% margin under the measured 102400
+    # UltraSpeed/fastchat has its own, smaller boundary: 49000 chars accepted,
+    # 50000 returns "query is too long". Hard limit is 49152 (48 KiB).
+    fastchat_max_query_chars: int = 48000
     # Upload the context layer as text file(s). The site's own upload path is used
     # (presigned PUT + parse). Plain chat may not expose file contents to the model,
     # so the inline path remains the automatic fallback.
@@ -305,6 +308,7 @@ def load_config() -> AppConfig:
         "MIMO_WEB_SEARCH": ("web_search_status", _web_search_env),
         "MIMO_REACT_MODE": ("react_mode", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_MAX_QUERY_CHARS": ("max_query_chars", int),
+        "MIMO_FASTCHAT_MAX_QUERY_CHARS": ("fastchat_max_query_chars", int),
         "MIMO_UPLOAD_CONTEXT": ("upload_context", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_INLINE_QUERY_CHARS": ("inline_query_chars", int),
         "MIMO_MAX_CONTEXT_CHARS": ("max_context_chars", int),

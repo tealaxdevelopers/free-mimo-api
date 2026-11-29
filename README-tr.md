@@ -300,7 +300,8 @@ anahtarın bir ortam değişkeni karşılığı vardır.
 | `enable_thinking` | `MIMO_ENABLE_THINKING` | `true` | MiMo thinking isteği |
 | `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0`/`disabled` kapalı, `1`/`auto`, `2`/`enabled` zorla |
 | `react_mode` | `MIMO_REACT_MODE` | `false` | `/bot/chat` yerine `/react/chat` (v3) zorla |
-| `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `100000` | ölçülen inline sınır 102400 karakter (100 KiB) |
+| `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `100000` | react inline sınırı 102400 karakter (100 KiB) |
+| `fastchat_max_query_chars` | `MIMO_FASTCHAT_MAX_QUERY_CHARS` | `48000` | UltraSpeed/fastchat sınırı 49152 karakter (48 KiB) |
 | `upload_context` | `MIMO_UPLOAD_CONTEXT` | `true` | geçmiş/tool katmanını metin dosyalarına yükle (başarısızsa inline'a düşer) |
 | `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `100000` | ölçülen inline sınır; mesajın kendisi sıkıştırılmaz |
 | `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | toplam bağlam sınırı (site: 1M token, 100 MB / 50 dosya) |

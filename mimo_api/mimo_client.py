@@ -463,20 +463,21 @@ class MiMoClient:
         refused = len(attempt.inline_text())
         self._learned_limit = max(2000, min(self._inline_limit(), int(refused * 0.75)))
 
-    def _plan(self, query: Union[str, Prompt]) -> List[_Attempt]:
+    def _plan(self, query: Union[str, Prompt], max_inline: Optional[int] = None) -> List[_Attempt]:
         """Ways to send the prompt, best first. A recoverable failure moves on to the next one.
 
-        The system/user message stays in ``query``; the rest (history, tool schemas,
-        results) goes into the attached file whenever there is material for it.
+        ``max_inline`` is endpoint-specific: fastchat accepts far less than react.
+        The system/user message stays in ``query``; history/tools go into files.
         """
         if isinstance(query, str):
             return [_Attempt("inline", query)]
-        limit = self._inline_limit()
-        full = _Attempt("inline", query, CONFIG.max_query_chars)
+        max_inline = max_inline or CONFIG.max_query_chars
+        limit = min(self._inline_limit(), max_inline)
+        full = _Attempt("inline", query, max_inline)
         if not CONFIG.upload_context or not query.has_context:
             shrunk = max(2000, min(limit, int(len(full.inline_text()) * 0.6)))
             return [full, _Attempt("inline", query, shrunk)]
-        # Primary path: message inline, context as a file. Inline is only a fallback.
+        # Primary path: message inline, context as files. Inline is only a fallback.
         as_file = _Attempt("file", query, CONFIG.max_context_chars)
         return [as_file, full, _Attempt("inline", query, max(2000, limit))]
 
@@ -552,7 +553,10 @@ class MiMoClient:
             conversation_id=conversation_id,
         )
 
-        attempts = self._plan(query)
+        attempts = self._plan(
+            query,
+            CONFIG.fastchat_max_query_chars if is_ultra else CONFIG.max_query_chars,
+        )
         for index, attempt in enumerate(attempts):
             emitted = False
             try:

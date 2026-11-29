@@ -21,6 +21,7 @@
   "web_search_status": 0,
   "react_mode": false,
   "max_query_chars": 100000,
+  "fastchat_max_query_chars": 48000,
   "upload_context": true,
   "inline_query_chars": 100000,
   "max_context_chars": 1000000,
