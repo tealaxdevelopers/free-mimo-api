@@ -308,6 +308,8 @@ anahtarın bir ortam değişkeni karşılığı vardır.
 | `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | tek dosya adı; bölünürse `context-01.txt`, `context-02.txt` ... |
 | `chunk_size_chars` | `MIMO_CHUNK_SIZE_CHARS` | `50000` | her parçanın hedef boyutu (satır sınırında bölünür) |
 | `max_context_files` | `MIMO_MAX_CONTEXT_FILES` | `20` | en fazla parça sayısı (site 50'ye izin verir) |
+| `progress_batching` | `MIMO_PROGRESS_BATCHING` | `true` | bağlam çok parçalıysa parti parti gönder, `MIMO_CONTINUE`/`MIMO_DONE` takip et |
+| `progress_batch_files` | `MIMO_PROGRESS_BATCH_FILES` | `2` | her partide kaç dosya/parça gidecek |
 | `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `100000` | tool çıktısı başına sınır |
 | `tool_reminder` | `MIMO_TOOL_REMINDER` | `true` | son tura agent hatırlatması ekle |
 | `system_as_file` | `MIMO_SYSTEM_AS_FILE` | `false` | IDE/CLI system prompt'unu mesaj yerine dosyaya koy (moderasyon tetiklenirse) |

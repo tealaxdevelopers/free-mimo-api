@@ -106,6 +106,14 @@ class AppConfig:
     # the 100 KiB inline query limit, and every part gets its own readable header.
     chunk_size_chars: int = 50000
     max_context_files: int = 20  # site allows 50; keep margin
+
+    # Progressive delivery: when the context has more files than one batch can
+    # hold, send batch i/n both inline and as files. The model answers each batch
+    # but signals MIMO_CONTINUE until the last one, which ends with MIMO_DONE.
+    progress_batching: bool = True
+    progress_batch_files: int = 2
+    # grep/glob/read results listing more paths than this are processed in batches.
+    tool_file_batch_size: int = 8
     context_file_name: str = "context.txt"
     max_tool_result_chars: int = 100000  # per tool result; 1M-token upstream context
     tool_reminder: bool = True
@@ -314,6 +322,8 @@ def load_config() -> AppConfig:
         "MIMO_MAX_CONTEXT_CHARS": ("max_context_chars", int),
         "MIMO_CHUNK_SIZE_CHARS": ("chunk_size_chars", int),
         "MIMO_MAX_CONTEXT_FILES": ("max_context_files", int),
+        "MIMO_PROGRESS_BATCHING": ("progress_batching", lambda v: v.lower() in ("1", "true", "yes")),
+        "MIMO_PROGRESS_BATCH_FILES": ("progress_batch_files", int),
         "MIMO_CONTEXT_FILE_NAME": ("context_file_name", str),
         "MIMO_MAX_TOOL_RESULT_CHARS": ("max_tool_result_chars", int),
         "MIMO_TOOL_REMINDER": ("tool_reminder", lambda v: v.lower() in ("1", "true", "yes")),

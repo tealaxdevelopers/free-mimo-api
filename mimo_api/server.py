@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
@@ -316,6 +317,79 @@ async def _upstream_events(prep: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any
         )
 
 
+_SENTINEL = re.compile(r"MIMO_(?:CONTINUE|DONE)")
+
+
+def _strip_sentinels(text: str) -> str:
+    return _SENTINEL.sub("", text or "").strip()
+
+
+async def _upstream_events_batched(prep: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any], None]:
+    """Send oversized contexts batch by batch, both inline and as uploaded files.
+
+    Each batch asks the model for MIMO_CONTINUE until the last one, which ends
+    with MIMO_DONE. Only the accumulated final answer is returned to the client.
+    """
+    prompt = prep["prompt"]
+    tools = prep.get("tools") or []
+    is_ultra = "ultraspeed" in prep["upstream_model"].lower()
+    max_inline = CONFIG.fastchat_max_query_chars if is_ultra else CONFIG.max_query_chars
+    batches = (
+        prompt.as_batches(CONFIG.progress_batch_files, CONFIG.chunk_size_chars)
+        if CONFIG.progress_batching
+        else [prompt]
+    )
+
+    if len(batches) <= 1:
+        async for event in _upstream_events(prep):
+            yield event
+        return
+
+    total_content = ""
+    total_reasoning = ""
+    usage: Dict[str, int] = {}
+    finish: Dict[str, Any] = {"type": "finish", "finish_reason": "stop"}
+
+    for index, batch in enumerate(batches, 1):
+        batched_prep = {**prep, "prompt": batch.with_progress(index, len(batches), max_inline)}
+        content = ""
+        reasoning = ""
+        async for event in _upstream_events(batched_prep):
+            etype = event.get("type")
+            if etype == "content":
+                content += event.get("delta", "")
+            elif etype == "reasoning":
+                reasoning += event.get("delta", "")
+            elif etype == "usage" and event.get("usage"):
+                usage = event["usage"]
+            elif etype == "finish":
+                finish = event
+
+        # A tool call must reach the client immediately so it can be executed;
+        # further batches would only add noise to that turn.
+        if tools and content.strip() and _tool_calls_or_none(content, tools)[0]:
+            total_content += content
+            total_reasoning += reasoning
+            break
+
+        total_content += content
+        total_reasoning += reasoning
+        if "MIMO_DONE" in content:
+            break
+        # MIMO_CONTINUE (or no marker) means the proxy drives the next batch.
+
+    answer = _strip_sentinels(total_content)
+    if answer:
+        yield {"type": "content", "delta": answer}
+    if total_reasoning:
+        yield {"type": "reasoning", "delta": _strip_sentinels(total_reasoning)}
+    if usage:
+        yield {"type": "usage", "usage": usage}
+    if finish.get("usage"):
+        finish = {**finish, "usage": usage or finish["usage"]}
+    yield finish
+
+
 def _tool_calls_or_none(content: str, tools: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], str]:
     if not tools or not content:
         return [], content
@@ -336,7 +410,7 @@ async def _complete_nonstream(prep: Dict[str, Any]) -> Dict[str, Any]:
     finish_reason = "stop"
 
     try:
-        async for event in _upstream_events(prep):
+        async for event in _upstream_events_batched(prep):
             etype = event.get("type")
             if etype == "content":
                 content += event.get("delta", "")
@@ -589,7 +663,7 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
         try:
             yield chunk({"role": "assistant"})
 
-            async for event in _upstream_events(prep):
+            async for event in _upstream_events_batched(prep):
                 if await request.is_disconnected():
                     await _drop_empty_session(emitted_any)
                     return
