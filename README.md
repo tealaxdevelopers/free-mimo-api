@@ -306,8 +306,6 @@ environment override.
 | `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | single file name; chunked into `context-01.txt`, ... |
 | `chunk_size_chars` | `MIMO_CHUNK_SIZE_CHARS` | `50000` | target chars per chunk (split on line boundaries) |
 | `max_context_files` | `MIMO_MAX_CONTEXT_FILES` | `20` | max chunks (site allows 50) |
-| `progress_batching` | `MIMO_PROGRESS_BATCHING` | `true` | send oversized contexts in batches, tracking `MIMO_CONTINUE`/`MIMO_DONE` |
-| `progress_batch_files` | `MIMO_PROGRESS_BATCH_FILES` | `2` | chunks per batch |
 | `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `100000` | per tool-output cap |
 | `tool_reminder` | `MIMO_TOOL_REMINDER` | `true` | append an agent reminder to the last turn |
 | `cleanup_conversations` | `MIMO_CLEANUP_CONVERSATIONS` | `true` | delete expired / empty MiMo conversations |

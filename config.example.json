@@ -27,8 +27,6 @@
   "max_context_chars": 1000000,
   "chunk_size_chars": 50000,
   "max_context_files": 20,
-  "progress_batching": true,
-  "progress_batch_files": 2,
   "context_file_name": "context.txt",
   "max_tool_result_chars": 100000,
   "tool_reminder": true,
