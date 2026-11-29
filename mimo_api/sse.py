@@ -57,8 +57,9 @@ class SSEParser:
         tail = self._decoder.decode(b"", final=True)
         buf = self._buf + tail
         self._buf = ""
+        # Every line goes through _line(): a blank line must still dispatch, otherwise two
+        # unterminated events left in the last buffer would be merged into one.
         for line in _LINE_SPLIT.split(buf):
-            if line:
-                self._line(line, out)
+            self._line(line, out)
         self._dispatch(out)  # lenient: flush an unterminated last event
         return out

@@ -17,7 +17,7 @@ Cookie session · streaming · real tool calling · no upstream API key
 
 > MiMo Studio has no public chat API. The proxy drives the same endpoints the
 > website uses, authenticated by the cookies of a **logged-in browser session**.
-> Run `python login_capture.py` once, log in, and the cookies are stored in
+> Run `python scripts/login_capture.py` once, log in, and the cookies are stored in
 > `cookies.json`. When the session expires the API returns `401` — re-run the
 > capture or update `MIMO_COOKIE`.
 >
@@ -36,9 +36,13 @@ Point OpenCode, Cline, Roo Code, Continue, LiteLLM or the OpenAI SDK at
 `http://127.0.0.1:8787/v1` and use any placeholder API key.
 
 MiMo is a chat product, not an API: it accepts one `query` string. The proxy
-flattens the whole OpenAI transcript (system prompt, tools, assistant tool
-calls, tool results) into one structured query, then parses tool calls out of
-the answer and returns them in OpenAI format.
+sends the IDE/CLI system prompts and the user's prompt as that message; earlier
+turns and tool schemas stay in the same query (session reuse keeps it short).
+Tool calls are parsed out of the answer and returned in OpenAI format.
+
+Note: uploaded `.txt` files cannot be read by the plain `/bot/chat` and
+`/react/chat` endpoints — file reading only exists in MiMo Claw. Therefore
+`upload_context` is off by default.
 
 ---
 
@@ -58,7 +62,8 @@ the answer and returns them in OpenAI format.
 | **Stream de-duplication** | Overlapping upstream deltas and snapshot replays are collapsed |
 | **Thinking-only answers** | Promoted to `content` so clients never receive an empty answer |
 | **v2 → v3 auto fallback** | If `/bot/chat` says “MiMo Studio updated”, the request is retried on `/react/chat` |
-| **Conversation lifecycle** | One MiMo conversation per request, deleted after the answer |
+| **Conversation lifecycle** | One MiMo conversation per chat session, reused across turns |
+| **Concurrency control** | Upstream requests serialised (MiMo serves one stream per cookie) + optional rate limit |
 | **Transcript compaction** | Long histories trimmed from the middle; recent turns preserved |
 | **Optional auth** | Loopback binds need no key; exposed binds auto-generate one |
 | **Windows helper** | `start.bat` launches the server |
@@ -74,10 +79,10 @@ cd free-mimo-api
 pip install -r requirements.txt
 playwright install chromium
 
-python login_capture.py          # log in once; writes cookies.json
+python scripts/login_capture.py          # log in once; writes cookies.json
 cp config.example.json config.json    # Windows: copy config.example.json config.json
 
-python server.py
+python -m mimo_api
 ```
 
 Server:
@@ -101,7 +106,7 @@ On Windows you can double-click `start.bat` after the first login.
 ### Option 1 — Playwright capture (recommended)
 
 ```bash
-python login_capture.py
+python scripts/login_capture.py
 ```
 
 A Chromium window opens on MiMo Studio. Log in with the Xiaomi account the
@@ -289,12 +294,20 @@ environment override.
 | `cookie_file` | `MIMO_COOKIE_FILE` | `cookies.json` | JSON / Netscape / raw cookie file |
 | `default_model` | `MIMO_MODEL` | `mimo-v2.6-flash` | upstream model |
 | `enable_thinking` | `MIMO_ENABLE_THINKING` | `true` | request MiMo thinking |
-| `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0` off, `1` auto, `2` forced |
+| `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0`/`disabled` off, `1`/`auto`, `2`/`enabled` forced |
 | `react_mode` | `MIMO_REACT_MODE` | `false` | force `/react/chat` (v3) instead of `/bot/chat` |
-| `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `96000` | flattened prompt cap |
-| `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `24000` | per tool-output cap |
+| `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `100000` | measured inline limit is 102400 chars (100 KiB) |
+| `upload_context` | `MIMO_UPLOAD_CONTEXT` | `false` | experimental: upload history/tools to a file (plain chat cannot read it) |
+| `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `100000` | measured inline limit; the message itself is never compacted |
+| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | file path cap (site: 1M tokens, 100 MB / 50 files) |
+| `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | name of that file |
+| `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `100000` | per tool-output cap |
 | `tool_reminder` | `MIMO_TOOL_REMINDER` | `true` | append an agent reminder to the last turn |
-| `cleanup_conversations` | `MIMO_CLEANUP_CONVERSATIONS` | `true` | delete the MiMo conversation after the answer |
+| `cleanup_conversations` | `MIMO_CLEANUP_CONVERSATIONS` | `true` | delete expired / empty MiMo conversations |
+| `session_conversations` | `MIMO_SESSION_CONVERSATIONS` | `true` | one MiMo conversation per chat, reused across turns |
+| `session_ttl_minutes` | `MIMO_SESSION_TTL_MINUTES` | `120` | how long an idle conversation is kept |
+| `max_concurrent_requests` | `MIMO_MAX_CONCURRENT_REQUESTS` | `1` | simultaneous upstream streams (MiMo serves one per cookie) |
+| `rate_limit_per_minute` | `MIMO_RATE_LIMIT_PER_MINUTE` | `0` | upstream requests per minute; `0` = off |
 | `auto_continue` | `MIMO_AUTO_CONTINUE` | `false` | continue truncated answers |
 | `max_continuations` | `MIMO_MAX_CONTINUATIONS` | `2` | continuation rounds |
 | `include_reasoning_nonstream` | `MIMO_INCLUDE_REASONING` | `true` | add `reasoning_content` to non-stream replies |
@@ -318,6 +331,8 @@ environment override.
 
 - `reasoning_effort: "none" | "off" | "minimal"` asks MiMo to skip thinking.
 - `mimo.enable_thinking`, `mimo.web_search` override the config for one request.
+  `web_search` takes `0`/`1`/`2` or `disabled`/`auto`/`enabled`. UltraSpeed models always run
+  without thinking and web search.
 - `tool_choice: "none"` removes tools; a named function filters the tool list.
 - `max_tokens` is forwarded as `maxTokens` (MiMo may ignore it).
 
@@ -336,14 +351,16 @@ are resolved automatically. Unknown names fall back to `default_model`.
 
 1. The client sends OpenAI `tools`.
 2. `tool_service.format_tools_system_prompt()` renders the schemas plus the
-   required `tool_call` JSON format into a system block.
-3. `content_handler.process_messages_for_mimo()` flattens the transcript:
-   system messages, user turns, assistant tool calls, and `tool` outputs with
-   their call ids and arguments.
+   required `tool_call` JSON format into the context file.
+3. `content_handler.build_prompt()` splits the transcript: IDE/CLI system
+   messages + the newest user message stay in the chat query; earlier turns,
+   assistant tool calls and `tool` outputs (with call ids and arguments) go
+   into the file.
 4. MiMo answers as normal text. `parse_all_tool_calls()` scans the answer for:
    - fenced JSON: ` ```json {"tool_call":{"name":...,"arguments":{...}}} ``` `
    - legacy: `TOOL_CALL: name` followed by JSON
    - XML: `<invoke name="..."><parameter name="...">...</parameter></invoke>`
+   - pseudo-XML: `<tool_call><function=name><parameter=key>value</parameter></function></tool_call>`
    - `<tool_use><name>...</name>...</tool_use>`
    - bare `{"name":...,"arguments":...}` envelopes
 5. Invented tool names are matched against intent groups (`read`, `write`,
@@ -366,7 +383,7 @@ Client (OpenCode / Cline / SDK)
         │  OpenAI request
         ▼
 ┌─────────────────────────────────────┐
-│           FastAPI facade            │  server.py
+│           FastAPI facade            │  mimo_api/server.py
 │                                     │
 │  content_handler  → one query       │
 │  tool_service     → prompt + parser │
@@ -375,8 +392,28 @@ Client (OpenCode / Cline / SDK)
 └─────────────────────────────────────┘
         │  POST /open-apis/bot/chat     (v2)
         │  retry /open-apis/react/chat  (v3)
+        │  UltraSpeed: /fastchat/open-apis/bot/chat
         ▼
    aistudio.xiaomimimo.com
+```
+
+---
+
+## 📁 Project layout
+
+```
+mimo_api/              the proxy, started with `python -m mimo_api`
+  server.py            FastAPI app and the OpenAI-style endpoints
+  mimo_client.py       MiMo transport, context-file upload, protocol fallback, conversation lifecycle
+  prompt.py            Prompt: inline text or context file
+  stream.py            SSE events → clean content/reasoning (think split, replay dedupe)
+  errors.py            MiMoError and friends
+  tool_service.py      tool prompt and tool-call parser
+  content_handler.py   OpenAI messages → one upstream query
+  config.py            config.json / environment / cookies
+  sse.py               incremental SSE parser
+scripts/               login_capture.py, live_check.py, live_server_check.py, live_upload_check.py
+tests/                 pytest suite (no network needed)
 ```
 
 ---
@@ -391,8 +428,11 @@ Reverse-engineered from the MiMo Studio bundle:
 | Create conversation | `POST /open-apis/chat/conversation/save` | `{conversationId,title,type:"chat"}` |
 | Chat v2 | `POST /open-apis/bot/chat?xiaomichatbot_ph=...` | default |
 | Chat v3 / react | `POST /open-apis/react/chat` | reasoning/tool event layout |
+| UltraSpeed | `POST /fastchat/open-apis/chat/conversation/save` · `/fastchat/open-apis/bot/chat` · `/fastchat/open-apis/chat/conversation/delete` | separate backend; never `react/chat`; the conversation `type` is still `"chat"`; thinking and web search are off |
 | Delete conversation | `POST /open-apis/chat/conversation/delete` | body is `[conversationId]` |
 
+- `webSearchStatus` is the string enum `"disabled" | "auto" | "enabled"`. The site frames inline
+  `<think>` tags with NUL characters; the proxy strips them.
 - `conversationId` and `msgId` are `md5(uuid + ms + random32)` → 32-char hex.
 - The chat endpoint is **not signed**. The site signs only
   `/open-apis/user/feedback` with `X-Sign` / `X-Timestamp` / `X-Key-Epoch`.
@@ -410,18 +450,18 @@ Reverse-engineered from the MiMo Studio bundle:
 ## 🧪 Testing
 
 ```bash
+pip install -r requirements-dev.txt
 python -m pytest -q
-# 26 passed
 ```
 
 Live checks (require `cookies.json`):
 
 ```bash
-python live_check.py "reply in one sentence"
-python live_server_check.py
+python scripts/live_check.py "reply in one sentence"
+python scripts/live_server_check.py
 ```
 
-`live_server_check.py` exercises the OpenAI facade end to end: non-stream
+`scripts/live_server_check.py` exercises the OpenAI facade end to end: non-stream
 content, streamed text, streamed tool calls and usage. Verified against a real
 session:
 
@@ -440,7 +480,7 @@ Yes. A logged-in MiMo Studio session is the entire authentication story. There
 is no public API key to obtain.
 
 **Cookie expired — what now?**
-Re-run `python login_capture.py`, or export fresh cookies and set
+Re-run `python scripts/login_capture.py`, or export fresh cookies and set
 `MIMO_COOKIE` / `MIMO_COOKIE_FILE`. Restart the server so the new cookie is
 loaded.
 
@@ -467,29 +507,37 @@ different session. `quota_alert` is mapped to 429.
 The account is restricted (`451`/`461` upstream). This is an account-level
 state, not a proxy bug.
 
+**I get "Sorry, the text you sent is too long!".**
+The message (system + user prompt) is never compacted or moved into a file; the
+long part is the history/tool layer, which is already uploaded as `context.txt`.
+If the upload fails, only that layer is compacted for the inline fallback.
+Check the file path with `python scripts/live_upload_check.py`.
+
 **Does it support images or file attachments?**
-Not yet. Text and tool output are fully supported; attachments are noted in the
-prompt as omitted. MiMo supports media upload, but the proxy does not upload
-client files.
+Client images and files are still not forwarded (they are noted as omitted). The proxy only uploads its
+own context file.
 
 **Can I expose it to the internet?**
 Set `api_key`. On a non-loopback bind an empty key is auto-generated and saved
 to `.api_key`; clients must send `Authorization: Bearer <key>`.
 
-**Why one conversation per request?**
-It makes the proxy stateless and keeps client transcripts authoritative. The
-conversation is deleted after the answer (`cleanup_conversations`).
+**How many MiMo conversations are created?**
+One per chat session. The proxy recognises a chat from the assistant turns the
+client sends back and keeps reusing the same MiMo `conversationId`. Later turns
+only send the new messages, because the earlier ones already live in that
+conversation. Idle conversations are removed after `session_ttl_minutes`.
 
 ---
 
 ## 🚧 Limitations
 
 - Images, audio and files are not uploaded; only text is forwarded.
-- Each request creates and deletes a MiMo conversation.
-- Very long transcripts are compacted from the middle at `max_query_chars`.
+- One MiMo conversation is opened per chat session and reused across turns.
+- System/user message plus history/tools stay in the query. `upload_context: true` is
+  experimental because plain chat endpoints cannot read uploaded file contents.
 - `react_mode` is experimental; v2 auto-falls back to v3 when MiMo asks for it.
-- Site changes can rename endpoints or events; `mimo_client.py` is the single
-  place to patch.
+- Site changes can rename endpoints or events; patch `mimo_api/mimo_client.py` (endpoints)
+  and `mimo_api/stream.py` (event names).
 - Responses count against the MiMo account’s own quotas.
 
 ---
@@ -497,8 +545,8 @@ conversation is deleted after the answer (`cleanup_conversations`).
 ## 🔒 Security notes
 
 - Default bind is `127.0.0.1`.
-- Exposed bind without `api_key` generates a random key and prints it; it is
-  also stored in `.api_key`.
+- Exposed bind without `api_key` generates a random key and stores it in
+  `.api_key`; only a masked prefix is printed.
 - `cookies.json` / `cookies.txt` contain a live session token and are
   gitignored. Do not commit or share them.
 - CORS is open for local tooling; the API key is the access boundary when the

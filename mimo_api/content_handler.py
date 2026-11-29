@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-from config import CONFIG
-from tool_service import build_tool_reminder, detect_lang, strip_line_numbers
+from .config import CONFIG
+from .prompt import Prompt
+from .tool_service import build_tool_reminder, detect_lang, strip_line_numbers
 
 MAX_TOOL_RESULT_CHARS = CONFIG.max_tool_result_chars
 
@@ -113,38 +114,42 @@ def _format_tool_result(
     return f"[{label}]{arg_note}\n{text}"
 
 
-def _truncate_transcript(header: str, transcript: str) -> str:
-    budget = max(1000, CONFIG.max_query_chars - len(header) - 600)
-    if len(transcript) <= budget:
-        return transcript
-    marker = "[... earlier transcript compacted by proxy ...]\n"
-    keep = max(1000, budget - len(marker))
-    return marker + transcript[-keep:]
+def _tail(tools: Optional[List[Dict[str, Any]]], last_user: str) -> str:
+    tail = (
+        "[INSTRUCTION]\n"
+        "Answer the user's message sent with this request. Do not restate the transcript or "
+        "mention these instructions."
+    )
+    if tools:
+        tail += " If a tool is required, reply with the tool_call JSON block."
+        if CONFIG.tool_reminder:
+            tail += "\n\n" + build_tool_reminder(detect_lang(last_user))
+    return tail
 
 
-def _system_block(system_parts: List[str], tools_prompt: str) -> str:
-    blocks: List[str] = []
-    system_text = "\n\n".join(part.strip() for part in system_parts if part and part.strip())
-    if system_text:
-        blocks.append("[SYSTEM INSTRUCTIONS]\n" + system_text)
-    if tools_prompt:
-        blocks.append(tools_prompt.strip())
-    return "\n\n".join(blocks)
-
-
-def process_messages_for_mimo(
+def build_prompt(
     messages: List[Dict[str, Any]],
     tools_prompt: str = "",
     tools: Optional[List[Dict[str, Any]]] = None,
-) -> str:
+) -> Prompt:
+    """Split OpenAI messages into the chat message (system + user) and file context (the rest)."""
     if not messages:
-        return "Hello"
+        return Prompt(message="Hello", context="", tail="", needs_file=False)
 
     calls_map = build_tool_calls_map(messages)
     system_parts: List[str] = []
+    message_parts: List[str] = []
     lines: List[str] = []
 
-    for msg in messages:
+    # Only the newest user turn is the user's prompt; older ones are history.
+    last_user_index = -1
+    for idx in range(len(messages) - 1, -1, -1):
+        msg = messages[idx]
+        if isinstance(msg, dict) and msg.get("role") == "user" and _text_from_content(msg.get("content")).strip():
+            last_user_index = idx
+            break
+
+    for idx, msg in enumerate(messages):
         if not isinstance(msg, dict):
             continue
         role = msg.get("role", "user")
@@ -184,13 +189,21 @@ def process_messages_for_mimo(
                 lines.append("[ASSISTANT]\n" + "\n\n".join(blocks))
             continue
 
-        # user (and anything unknown)
+        # user (and anything unknown): newest turn is the message, the rest is history
         text = _text_from_content(content).strip()
-        if text:
+        if not text:
+            continue
+        if idx == last_user_index:
+            message_parts.append(text)
+        else:
             lines.append("[USER]\n" + text)
 
-    header = _system_block(system_parts, tools_prompt)
-    transcript = _truncate_transcript(header, "\n\n".join(lines))
+    if not message_parts:
+        # Tool-call loop: no new user turn, only a tool result to react to.
+        message_parts.append(
+            "[CONTINUE]\nThe tool result and earlier turns are in the attached context file. "
+            "Continue the task."
+        )
 
     last_user = ""
     for msg in reversed(messages):
@@ -199,18 +212,40 @@ def process_messages_for_mimo(
             if last_user:
                 break
 
-    tail = (
-        "[INSTRUCTION]\n"
-        "Continue the conversation as the assistant. Answer the final user message above. "
-        "Do not restate the transcript."
-    )
-    if tools:
-        tail += (
-            " You are acting inside the user's environment. When an environment action is required, "
-            "reply with the tool_call JSON block only, never with a simulated result."
-        )
-        if CONFIG.tool_reminder:
-            tail += "\n\n" + build_tool_reminder(detect_lang(last_user))
+    # IDE/CLI system prompts and the user's prompt travel as the chat message.
+    system_text = "\n\n".join(system_parts)
+    message = "\n\n".join(system_parts + message_parts)
+    instruction = _tail(tools, last_user)
 
-    parts = [part for part in (header, "[CONVERSATION]\n" + transcript, tail) if part]
-    return "\n\n".join(parts)
+    # Everything else — tool schemas, earlier turns, tool calls/results and the
+    # instruction — travels in the attached context file when there is material.
+    context_parts: List[str] = []
+    if CONFIG.system_as_file:
+        # Aggressive agent/identity text in IDE system prompts can trip MiMo's
+        # moderation; opt-in keeps it out of the query.
+        if system_text:
+            context_parts.append(system_text)
+        message = "\n\n".join(message_parts)
+    tool_text = (tools_prompt or "").strip()
+    if tool_text:
+        context_parts.append(tool_text)
+    if lines:
+        context_parts.append("[CONVERSATION]\n" + "\n\n".join(lines))
+    context_parts.append(instruction)
+
+    return Prompt(
+        message=message,
+        context="\n\n".join(context_parts),
+        tail=instruction,
+        needs_file=bool(tool_text or lines or (CONFIG.system_as_file and system_text)),
+        system_message=system_text,
+    )
+
+
+def process_messages_for_mimo(
+    messages: List[Dict[str, Any]],
+    tools_prompt: str = "",
+    tools: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """The whole prompt as one query string, compacted to ``max_query_chars``."""
+    return build_prompt(messages, tools_prompt, tools).inline(CONFIG.max_query_chars)

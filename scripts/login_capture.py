@@ -1,7 +1,7 @@
 """Capture MiMo Studio cookies with a real browser.
 
-Run once:
-    python login_capture.py
+Run once, from the project root:
+    python scripts/login_capture.py
 
 A Chromium window opens on https://aistudio.xiaomimimo.com. Log in with the
 Xiaomi account you want the proxy to use. The script waits until
@@ -18,7 +18,7 @@ import sys
 import time
 
 BASE = "https://aistudio.xiaomimimo.com"
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # project root, one level above scripts/
 PROFILE = os.path.join(ROOT, ".mimo_profile")
 COOKIE_JSON = os.path.join(ROOT, "cookies.json")
 COOKIE_TXT = os.path.join(ROOT, "cookies.txt")

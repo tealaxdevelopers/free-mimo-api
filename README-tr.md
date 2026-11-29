@@ -17,7 +17,7 @@ Cookie oturumu · streaming · gerçek tool calling · upstream API key yok
 
 > MiMo Studio'nun herkese açık bir chat API'si yok. Proxy, sitenin kullandığı
 > uç noktaları **giriş yapmış bir tarayıcı oturumunun cookie'leriyle** sürer.
-> Bir kez `python login_capture.py` çalıştır, giriş yap; cookie'ler
+> Bir kez `python scripts/login_capture.py` çalıştır, giriş yap; cookie'ler
 > `cookies.json` içine yazılır. Oturum ölünce API `401` döner — capture'ı
 > tekrar çalıştır veya `MIMO_COOKIE` güncelle.
 >
@@ -36,9 +36,15 @@ OpenCode, Cline, Roo Code, Continue, LiteLLM veya OpenAI SDK'yı
 placeholder string kullan.
 
 MiMo bir chat ürünüdür, API değil: tek bir `query` string'i kabul eder. Proxy
-tüm OpenAI transcript'ini (system prompt, tools, assistant tool çağrıları,
-tool sonuçları) tek bir yapılandırılmış query'ye düzleştirir, cevaptaki tool
-çağrılarını ayıklar ve OpenAI formatında döndürür.
+IDE/CLI system prompt'larını ve kullanıcının prompt'unu **olduğu gibi mesaj**
+olarak gönderir; geçmiş turlar ve tool şemaları da aynı sorguda taşınır (oturum
+yeniden kullanıldığı için her tur kısa kalır). Cevaptaki tool çağrılarını ayıklar
+ve OpenAI formatında döndürür.
+
+Not: yüklenen `.txt` dosyalarını MiMo'nun düz `/bot/chat` ve `/react/chat`
+uçları okuyamaz; dosya okuma sadece **MiMo Claw** ajanında vardır. Bu yüzden
+`upload_context` varsayılan olarak kapalıdır. Açarsan dosya eki sitenin kendi
+`<mimo-files>` bloğuyla gönderilir ama model içeriği okuyamayabilir.
 
 ---
 
@@ -58,7 +64,8 @@ tool sonuçları) tek bir yapılandırılmış query'ye düzleştirir, cevaptaki
 | **Stream tekilleştirme** | Üst üste binen upstream delta'ları ve snapshot tekrarları birleştirilir |
 | **Sadece thinking cevabı** | `content`e terfi ettirilir; istemci boş cevap almaz |
 | **v2 → v3 otomatik fallback** | `/bot/chat` “MiMo Studio updated” derse istek `/react/chat` üzerinde tekrarlanır |
-| **Konuşma yaşam döngüsü** | Her istek için bir MiMo konuşması, cevap sonrası silinir |
+| **Konuşma yaşam döngüsü** | OpenCode sohbeti başına bir MiMo konuşması; sonraki turlarda aynı konuşma kullanılır |
+| **Eşzamanlı istek kontrolü** | Upstream tek seferde tek akış ( semaphore ) + isteğe bağlı dakikalık hız sınırı |
 | **Transcript sıkıştırma** | Uzun geçmiş ortadan kırpılır, son turlar korunur |
 | **Opsiyonel auth** | Loopback'te key gerekmez; dış bind'de otomatik üretilir |
 | **Windows helper** | `start.bat` sunucuyu başlatır |
@@ -74,10 +81,10 @@ cd free-mimo-api
 pip install -r requirements.txt
 playwright install chromium
 
-python login_capture.py          # bir kez giriş yap; cookies.json yazılır
+python scripts/login_capture.py          # bir kez giriş yap; cookies.json yazılır
 cp config.example.json config.json    # Windows: copy config.example.json config.json
 
-python server.py
+python -m mimo_api
 ```
 
 Sunucu:
@@ -101,7 +108,7 @@ Windows'ta ilk girişten sonra `start.bat`'a çift tıklamak yeterli.
 ### Seçenek 1 — Playwright ile yakalama (önerilen)
 
 ```bash
-python login_capture.py
+python scripts/login_capture.py
 ```
 
 MiMo Studio üzerinde bir Chromium penceresi açılır. Proxy'nin kullanacağı
@@ -290,12 +297,21 @@ anahtarın bir ortam değişkeni karşılığı vardır.
 | `cookie_file` | `MIMO_COOKIE_FILE` | `cookies.json` | JSON / Netscape / düz cookie dosyası |
 | `default_model` | `MIMO_MODEL` | `mimo-v2.6-flash` | upstream model |
 | `enable_thinking` | `MIMO_ENABLE_THINKING` | `true` | MiMo thinking isteği |
-| `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0` kapalı, `1` auto, `2` zorla |
+| `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0`/`disabled` kapalı, `1`/`auto`, `2`/`enabled` zorla |
 | `react_mode` | `MIMO_REACT_MODE` | `false` | `/bot/chat` yerine `/react/chat` (v3) zorla |
-| `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `96000` | düzleştirilmiş prompt sınırı |
-| `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `24000` | tool çıktısı başına sınır |
+| `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `100000` | ölçülen inline sınır 102400 karakter (100 KiB) |
+| `upload_context` | `MIMO_UPLOAD_CONTEXT` | `false` | deneysel: geçmiş/tool katmanını dosyaya yükle (düz chat uçları okuyamaz) |
+| `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `100000` | ölçülen inline sınır; mesajın kendisi sıkıştırılmaz |
+| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `1000000` | dosya yolu sınırı (site: 1M token, 100 MB / 50 dosya) |
+| `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | o dosyanın adı |
+| `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `100000` | tool çıktısı başına sınır |
 | `tool_reminder` | `MIMO_TOOL_REMINDER` | `true` | son tura agent hatırlatması ekle |
-| `cleanup_conversations` | `MIMO_CLEANUP_CONVERSATIONS` | `true` | cevap sonrası MiMo konuşmasını sil |
+| `system_as_file` | `MIMO_SYSTEM_AS_FILE` | `false` | IDE/CLI system prompt'unu mesaj yerine dosyaya koy (moderasyon tetiklenirse) |
+| `cleanup_conversations` | `MIMO_CLEANUP_CONVERSATIONS` | `true` | süresi dolan / boş kalan MiMo konuşmalarını sil |
+| `session_conversations` | `MIMO_SESSION_CONVERSATIONS` | `true` | her sohbet için bir MiMo konuşması aç, turlarda yeniden kullan |
+| `session_ttl_minutes` | `MIMO_SESSION_TTL_MINUTES` | `120` | konuşmanın son kullanımdan sonra tutulma süresi |
+| `max_concurrent_requests` | `MIMO_MAX_CONCURRENT_REQUESTS` | `1` | aynı anda açık upstream akış sayısı (MiMo tek oturumda tek akış ister) |
+| `rate_limit_per_minute` | `MIMO_RATE_LIMIT_PER_MINUTE` | `0` | dakikadaki upstream istek sınırı; `0` = kapalı |
 | `auto_continue` | `MIMO_AUTO_CONTINUE` | `false` | kesilen cevabı sürdür |
 | `max_continuations` | `MIMO_MAX_CONTINUATIONS` | `2` | sürdürme turu |
 | `include_reasoning_nonstream` | `MIMO_INCLUDE_REASONING` | `true` | non-stream cevaba `reasoning_content` ekle |
@@ -319,6 +335,8 @@ anahtarın bir ortam değişkeni karşılığı vardır.
 
 - `reasoning_effort: "none" | "off" | "minimal"` thinking'i kapatır.
 - `mimo.enable_thinking`, `mimo.web_search` tek istek için config'i ezer.
+  `web_search`: `0`/`1`/`2` veya `disabled`/`auto`/`enabled`. UltraSpeed modelleri her zaman
+  thinking ve web search olmadan çalışır.
 - `tool_choice: "none"` tools'u kaldırır; isim verilirse tool listesi filtrelenir.
 - `max_tokens` `maxTokens` olarak iletilir (MiMo yok sayabilir).
 
@@ -337,15 +355,16 @@ otomatik çözülür. Bilinmeyen adlar `default_model`'e düşer.
 
 1. İstemci OpenAI `tools` gönderir.
 2. `tool_service.format_tools_system_prompt()` şemaları ve gerekli
-   `tool_call` JSON formatını system bloğuna yazar.
-3. `content_handler.process_messages_for_mimo()` transcript'i düzleştirir:
-   system mesajları, user turları, assistant tool çağrıları ve `tool`
-   çıktıları (call id ve argümanlarıyla).
+   `tool_call` JSON formatını **bağlam dosyasına** yazar.
+3. `content_handler.build_prompt()` ikiye ayırır: IDE/CLI system mesajları +
+   son kullanıcı mesajı `query` içinde kalır; önceki turlar, assistant tool
+   çağrıları ve `tool` çıktıları (call id ve argümanlarıyla) dosyaya gider.
 4. MiMo normal metin döndürür. `parse_all_tool_calls()` cevabı şu formatlar
    için tarar:
    - fenced JSON: ` ```json {"tool_call":{"name":...,"arguments":{...}}} ``` `
    - legacy: `TOOL_CALL: isim` + JSON
    - XML: `<invoke name="..."><parameter name="...">...</parameter></invoke>`
+   - pseudo-XML: `<tool_call><function=isim><parameter=anahtar>değer</parameter></function></tool_call>`
    - `<tool_use><name>...</name>...</tool_use>`
    - çıplak `{"name":...,"arguments":...}` zarfları
 5. Uydurma tool adları intent gruplarına (`read`, `write`, `edit`, `list`,
@@ -367,7 +386,7 @@ Cevabın tamamı sadece thinking ise `content`e terfi ettirilir.
         │  OpenAI isteği
         ▼
 ┌─────────────────────────────────────┐
-│           FastAPI facade            │  server.py
+│           FastAPI facade            │  mimo_api/server.py
 │                                     │
 │  content_handler  → tek query       │
 │  tool_service     → prompt + parser │
@@ -376,8 +395,29 @@ Cevabın tamamı sadece thinking ise `content`e terfi ettirilir.
 └─────────────────────────────────────┘
         │  POST /open-apis/bot/chat     (v2)
         │  retry /open-apis/react/chat  (v3)
+        │  UltraSpeed: /fastchat/open-apis/bot/chat
         ▼
    aistudio.xiaomimimo.com
+```
+
+---
+
+## 📁 Proje yapısı
+
+```
+mimo_api/              proxy; `python -m mimo_api` ile başlar
+  server.py            FastAPI uygulaması ve OpenAI tarzı uç noktalar
+  mimo_client.py       MiMo iletişimi, bağlam dosyası yükleme, protokol fallback'i, konuşma yaşam döngüsü
+  prompt.py            Prompt: satır içi metin veya bağlam dosyası
+  stream.py            SSE olayları → temiz content/reasoning (think ayrımı, replay temizliği)
+  errors.py            MiMoError ve benzerleri
+  tool_service.py      tool prompt'u ve tool-call parser'ı
+  content_handler.py   OpenAI mesajları → tek upstream query
+  config.py            config.json / ortam değişkenleri / cookie'ler
+  sse.py               artımlı SSE parser'ı
+scripts/               login_capture.py, live_check.py, live_server_check.py, live_upload_check.py,
+                       cleanup_conversations.py (birikmiş "API Chat" konuşmalarını temizler; --apply ile siler)
+tests/                 pytest paketi (ağ gerekmez)
 ```
 
 ---
@@ -392,8 +432,11 @@ MiMo Studio bundle'ından çıkarıldı:
 | Konuşma aç | `POST /open-apis/chat/conversation/save` | `{conversationId,title,type:"chat"}` |
 | Chat v2 | `POST /open-apis/bot/chat?xiaomichatbot_ph=...` | varsayılan |
 | Chat v3 / react | `POST /open-apis/react/chat` | reasoning/tool olay düzeni |
+| UltraSpeed | `POST /fastchat/open-apis/chat/conversation/save` · `/fastchat/open-apis/bot/chat` · `/fastchat/open-apis/chat/conversation/delete` | ayrı backend; asla `react/chat` değil; konuşma `type` değeri yine `"chat"`; thinking ve web search kapalı |
 | Konuşma sil | `POST /open-apis/chat/conversation/delete` | gövde `[conversationId]` |
 
+- `webSearchStatus` string enum'dur: `"disabled" | "auto" | "enabled"`. Site satır içi `<think>`
+  etiketlerini NUL karakterleriyle çerçeveler; proxy bunları temizler.
 - `conversationId` ve `msgId`: `md5(uuid + ms + random32)` → 32 karakter hex.
 - Chat uç noktası **imzalı değil**. Site yalnızca
   `/open-apis/user/feedback` çağrısını `X-Sign` / `X-Timestamp` /
@@ -413,18 +456,18 @@ MiMo Studio bundle'ından çıkarıldı:
 ## 🧪 Test
 
 ```bash
+pip install -r requirements-dev.txt
 python -m pytest -q
-# 26 passed
 ```
 
 Canlı kontroller (`cookies.json` gerekir):
 
 ```bash
-python live_check.py "tek cümlelik cevap ver"
-python live_server_check.py
+python scripts/live_check.py "tek cümlelik cevap ver"
+python scripts/live_server_check.py
 ```
 
-`live_server_check.py` OpenAI facade'ını uçtan uca dener: non-stream içerik,
+`scripts/live_server_check.py` OpenAI facade'ını uçtan uca dener: non-stream içerik,
 stream metin, stream tool çağrısı ve usage. Gerçek oturumla doğrulandı:
 
 - non-stream `2+2` → `"4"`
@@ -442,7 +485,7 @@ Evet. Giriş yapmış bir MiMo Studio oturumu tüm kimlik doğrulamadır. Alına
 genel bir API key yok.
 
 **Cookie öldü, ne yapayım?**
-`python login_capture.py` tekrar çalıştır veya yeni cookie'leri dışa aktarıp
+`python scripts/login_capture.py` tekrar çalıştır veya yeni cookie'leri dışa aktarıp
 `MIMO_COOKIE` / `MIMO_COOKIE_FILE` ver. Sunucuyu yeniden başlat ki yeni cookie
 yüklensin.
 
@@ -469,30 +512,53 @@ kullan. `quota_alert` 429'a eşlenir.
 Hesap kısıtlı (`451`/`461` upstream). Bu hesap seviyesinde bir durum, proxy
 hatası değil.
 
+**"Sorry, the text you sent is too long!" hatası alıyorum.**
+Mesaj (system + kullanıcı prompt'u) hiçbir zaman sıkıştırılmaz veya dosyaya
+taşınmaz; uzun olan kısım zaten geçmiş/tool katmanıdır ve `context.txt` olarak
+yüklenir. Dosya yüklenemezse yalnızca bu katman sıkıştırılarak satır içi yedek
+yola geçilir. `python scripts/live_upload_check.py` ile dosya yolunu deneyebilirsin.
+
 **Görsel veya dosya eki destekliyor mu?**
-Henüz değil. Metin ve tool çıktısı tam desteklenir; ekler prompt'a
-“atlandı” notuyla girer. MiMo medya yüklemeyi destekler ama proxy istemci
-dosyalarını yüklemez.
+İstemcinin görselleri ve dosyaları hâlâ iletilmez (“atlandı” notuyla girer). Proxy yalnızca kendi bağlam
+dosyasını yükler.
 
 **İnternete açabilir miyim?**
 `api_key` ayarla. Loopback dışı bind'de boş key otomatik üretilir ve
 `.api_key` dosyasına yazılır; istemciler `Authorization: Bearer <key>`
 göndermelidir.
 
-**Neden her istek yeni konuşma?**
-Proxy'yi stateless tutar ve istemci transcript'ini tek doğru kaynak yapar.
-Konuşma cevap sonrası silinir (`cleanup_conversations`).
+**MiMo tarafında kaç konuşma açılıyor?**
+Her OpenCode sohbeti için bir tane. Proxy, istemcinin geri gönderdiği assistant
+mesajlarının parmak izinden sohbeti tanır ve aynı MiMo `conversationId`'yi kullanır.
+İki ayrı sohbet ilk mesajda aynı "merhaba"ı yazsa bile karışmaz; çünkü eşleştirme
+yalnızca proxy'nin ürettiği benzersiz assistant cevapları üzerinden yapılır.
+Sonraki turlarda yalnızca yeni mesajlar upstream'e gider; eski turlar MiMo konuşmasında
+zaten durur. Süre dolan konuşmalar (`session_ttl_minutes`) silinir. İstemci başlık
+(`X-MiMo-Session`, `X-OpenCode-Session`, `X-Session-ID`, `X-Conversation-ID`) veya
+gövde alanı (`session_id`, `conversation_id`) ile kimliği kendisi de belirtebilir.
+
+**`sensitive_query: I can't answer that question right now...` geliyor.**
+MiMo tarafı, IDE/CLI system prompt'undaki ajan/kimlik talimatlarını moderasyona
+takabilir. Proxy bunu yakalar ve **bir kez** system bloğunu ekli dosyaya alıp
+yeniden dener. Kalıcı olarak dosyada tutmak istersen `system_as_file: true` yap.
+Dosya eki artık sitenin kendi `<mimo-files>` formatıyla gönderiliyor.
+
+**Aynı anda birden fazla sohbet açınca bazıları neden boş kalıyor?**
+MiMo cookie oturumu aynı anda birden fazla chat akışını kaldırmaz.
+`max_concurrent_requests: 1` (varsayılan) upstream isteklerini sıraya sokar;
+`rate_limit_per_minute` ile dakikalık üst sınır da koyabilirsin.
 
 ---
 
 ## 🚧 Sınırlar
 
 - Görsel, ses ve dosya yüklenmez; yalnızca metin iletilir.
-- Her istek bir MiMo konuşması açar ve siler.
-- Çok uzun transcript'ler `max_query_chars` sınırında ortadan sıkıştırılır.
+- Her OpenCode sohbeti bir MiMo konuşması açar; sonraki turlar aynı konuşmayı kullanır.
+- System/user mesajı ve geçmiş/tool katmanı query'de taşınır. `upload_context: true` deneyseldir;
+  düz chat uçları yüklenen dosyanın içeriğini okuyamadığı için varsayılan kapalıdır.
 - `react_mode` deneyseldir; MiMo isterse v2 otomatik v3'e geçer.
-- Site değişiklikleri endpoint/olay adlarını değiştirebilir; tek müdahale
-  noktası `mimo_client.py`.
+- Site değişiklikleri endpoint/olay adlarını değiştirebilir; müdahale noktaları
+  `mimo_api/mimo_client.py` (endpoint'ler) ve `mimo_api/stream.py` (olay adları).
 - İstekler MiMo hesabının kendi kotalarından düşer.
 
 ---
@@ -500,8 +566,8 @@ Konuşma cevap sonrası silinir (`cleanup_conversations`).
 ## 🔒 Güvenlik notları
 
 - Varsayılan bind `127.0.0.1`.
-- `api_key` olmadan dış bind, rastgele bir key üretir ve yazdırır; `.api_key`
-  dosyasına da kaydeder.
+- `api_key` olmadan dış bind, rastgele bir key üretir ve `.api_key` dosyasına
+  kaydeder; terminale yalnızca maskelenmiş bir önek yazılır.
 - `cookies.json` / `cookies.txt` canlı oturum token'ı taşır ve gitignore'dadır.
   Commit etme, paylaşma.
 - CORS yerel araçlar için açıktır; sunucu dışa açıldığında erişim sınırı

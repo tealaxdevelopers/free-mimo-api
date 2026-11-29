@@ -1,6 +1,6 @@
 """End-to-end check through the local OpenAI facade.
 
-    python live_server_check.py [base_url]
+    python scripts/live_server_check.py [base_url]
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8787").rstrip("/
 HEADERS = {"Content-Type": "application/json"}
 
 
-def test_nonstream() -> None:
+def check_nonstream() -> None:
     body = {
         "model": "mimo-v2.6-flash",
         "messages": [{"role": "user", "content": "2+2 kac eder? Sadece sayiyi yaz."}],
@@ -32,7 +32,7 @@ def test_nonstream() -> None:
     print("[nonstream] usage  :", data["usage"])
 
 
-def test_stream_tools() -> None:
+def check_stream_tools() -> None:
     tool = {
         "type": "function",
         "function": {
@@ -86,7 +86,7 @@ def test_stream_tools() -> None:
         print("[stream] tool   :", call.get("index"), fn.get("name"), fn.get("arguments"))
 
 
-def test_stream_text() -> None:
+def check_stream_text() -> None:
     body = {
         "model": "mimo-v2.6-flash",
         "stream": True,
@@ -117,6 +117,6 @@ def test_stream_text() -> None:
 
 
 if __name__ == "__main__":
-    test_nonstream()
-    test_stream_text()
-    test_stream_tools()
+    check_nonstream()
+    check_stream_text()
+    check_stream_tools()

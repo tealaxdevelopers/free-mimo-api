@@ -1,14 +1,17 @@
 """Live smoke test against MiMo. Requires cookies.json.
 
-    python live_check.py ["prompt"] [model]
+    python scripts/live_check.py ["prompt"] [model]
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 
-from mimo_client import mimo_client
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from mimo_api.mimo_client import mimo_client  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

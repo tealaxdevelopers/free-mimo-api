@@ -9,9 +9,12 @@ import ipaddress
 import json
 import os
 import secrets
+import sys
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, List, Optional
 
+# config.json, cookies.json and .api_key live next to the package, in the project root.
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DEFAULT_MODELS: List[str] = [
     "mimo-v2.6-flash",
@@ -26,6 +29,39 @@ DEFAULT_MODELS: List[str] = [
     "mimo-v2.1-pro",
     "mimo-v2.1-omni",
 ]
+
+# The site's web-search enum, in the order we expose it as 0 / 1 / 2.
+WEB_SEARCH_MODES = ("disabled", "auto", "enabled")
+
+
+def parse_web_search(value: Any) -> Optional[int]:
+    """Normalize a web-search setting to 0 (disabled), 1 (auto) or 2 (enabled).
+
+    Accepts the numeric form used by config/env, booleans, and the names the
+    site itself uses. Returns None when the value is not recognized.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in WEB_SEARCH_MODES:
+            return WEB_SEARCH_MODES.index(text)
+        if text in ("true", "on", "yes"):
+            return 1
+        if text in ("false", "off", "no", "none", ""):
+            return 0
+        try:
+            number = int(text)
+        except ValueError:
+            return None
+    else:
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return None
+    return max(0, min(len(WEB_SEARCH_MODES) - 1, number))
 
 
 @dataclass
@@ -47,18 +83,47 @@ class AppConfig:
     supported_models: List[str] = field(default_factory=lambda: list(DEFAULT_MODELS))
 
     enable_thinking: bool = True
-    # 0 = disabled, 1 = auto, 2 = forced (site enum)
+    # 0 = disabled, 1 = auto, 2 = enabled (sent upstream as the site's string enum)
     web_search_status: int = 0
     # False -> /open-apis/bot/chat (v2). True -> /open-apis/react/chat (v3).
     react_mode: bool = False
 
-    # Prompt / transcript shaping
-    max_query_chars: int = 96000
-    max_tool_result_chars: int = 24000
+    # Prompt / transcript shaping.
+    # Measured on /open-apis/react/chat: 102000 chars accepted, 103000 returns
+    # "the text you sent is too long". The hard boundary is 102400 (100 KiB).
+    max_query_chars: int = 100000  # ~1.5% margin under the measured 102400
+    # Uploaded files are only readable by MiMo Claw's file tools, not by the plain
+    # /bot/chat and /react/chat endpoints the proxy uses. Keep everything inline by
+    # default; the session conversation already keeps each query small.
+    upload_context: bool = False
+    inline_query_chars: int = 100000  # same measured inline boundary
+    # Site config advertises 1M-token context and 100 MB / 50 files per upload.
+    # Only used by the experimental upload path.
+    max_context_chars: int = 1000000
+    context_file_name: str = "context.txt"
+    max_tool_result_chars: int = 100000  # per tool result; 1M-token upstream context
     tool_reminder: bool = True
+    # Append incoming request headers/fingerprints to .debug_requests.log for diagnosis.
+    debug_requests: bool = False
 
-    # Delete the per-request MiMo conversation after it finishes so history stays clean
+    # If MiMo moderation rejects the message (sensitive_query), retry once with the
+    # IDE/CLI system prompt moved into the attached file instead of the chat message.
+    system_as_file: bool = False
+
+    # Remove MiMo conversations that went idle or were left empty by a failed request.
+    # Session conversations live as long as the session (session_ttl_minutes).
     cleanup_conversations: bool = True
+
+    # One MiMo conversation per chat session instead of one per HTTP request.
+    # The session is detected from the assistant turns the client sends back, so
+    # two independent chats with the same first message never share a conversation.
+    session_conversations: bool = True
+    session_ttl_minutes: int = 120
+
+    # MiMo's cookie session serves one chat stream at a time. Serialising upstream
+    # calls keeps parallel OpenCode chats from starving each other (empty replies).
+    max_concurrent_requests: int = 1
+    rate_limit_per_minute: int = 0  # 0 = off
 
     # Continuation when the upstream reports a truncated answer
     auto_continue: bool = False
@@ -86,7 +151,7 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def _cookie_value(name: str, value: Any) -> str:
+def _cookie_pair(name: str, value: Any) -> str:
     return f"{name}={str(value).strip().strip(chr(34))}"
 
 
@@ -118,11 +183,11 @@ def parse_cookie_input(raw: str) -> str:
                 ]
                 if scoped:
                     items = scoped
-                parts = [_cookie_value(item["name"], item.get("value", "")) for item in items]
+                parts = [_cookie_pair(item["name"], item.get("value", "")) for item in items]
                 if parts:
                     return "; ".join(parts)
             elif isinstance(data, dict) and all(isinstance(v, str) for v in data.values()):
-                return "; ".join(_cookie_value(k, v) for k, v in data.items())
+                return "; ".join(_cookie_pair(k, v) for k, v in data.items())
 
     # Netscape cookies.txt
     if "\t" in text:
@@ -133,7 +198,7 @@ def parse_cookie_input(raw: str) -> str:
                 continue
             fields = line.split("\t")
             if len(fields) >= 7:
-                parts.append(_cookie_value(fields[5], fields[6]))
+                parts.append(_cookie_pair(fields[5], fields[6]))
         if parts:
             return "; ".join(parts)
 
@@ -146,7 +211,7 @@ def parse_cookie_input(raw: str) -> str:
         key, _, value = chunk.partition("=")
         key = key.strip()
         if key:
-            parts.append(_cookie_value(key, value))
+            parts.append(_cookie_pair(key, value))
     return "; ".join(parts)
 
 
@@ -155,7 +220,7 @@ def _load_cookie(cfg: AppConfig) -> str:
         return parse_cookie_input(cfg.cookie)
     path = cfg.cookie_file
     if path and not os.path.isabs(path):
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
+        path = os.path.join(PROJECT_ROOT, path)
     if path and os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -166,9 +231,10 @@ def _load_cookie(cfg: AppConfig) -> str:
 
 
 def _enforce_auth(cfg: AppConfig) -> None:
+    """Never serve a non-loopback bind without a bearer token."""
     if cfg.api_key or _is_loopback(cfg.host) or cfg.allow_unauthenticated:
         return
-    key_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".api_key")
+    key_path = os.path.join(PROJECT_ROOT, ".api_key")
     key = None
     try:
         with open(key_path, "r", encoding="utf-8") as f:
@@ -180,16 +246,32 @@ def _enforce_auth(cfg: AppConfig) -> None:
         try:
             with open(key_path, "w", encoding="utf-8") as f:
                 f.write(key)
-        except OSError:
-            pass
-        print(f"[security] exposed bind without api_key; generated one: {key}")
+        except OSError as exc:
+            # The key would be lost on the next start, so this is the one case where we show it.
+            print(
+                f"[security] could not save {key_path} ({exc}); this run uses the key {key}",
+                file=sys.stderr,
+            )
+        else:
+            # Do not print the secret itself: stdout is often collected into logs.
+            print(
+                f"[security] non-loopback bind without api_key: generated one and saved it to {key_path} "
+                f"({key[:12]}...). Clients must send 'Authorization: Bearer <key>'.",
+                file=sys.stderr,
+            )
     cfg.api_key = key
+
+
+def _web_search_env(value: str) -> int:
+    parsed = parse_web_search(value)
+    if parsed is None:
+        raise ValueError(value)
+    return parsed
 
 
 def load_config() -> AppConfig:
     cfg = AppConfig()
-    root = os.path.dirname(os.path.abspath(__file__))
-    config_path = os.path.join(root, "config.json")
+    config_path = os.path.join(PROJECT_ROOT, "config.json")
     if os.path.exists(config_path):
         try:
             with open(config_path, "r", encoding="utf-8") as f:
@@ -198,7 +280,7 @@ def load_config() -> AppConfig:
                 if hasattr(cfg, key) and value is not None:
                     setattr(cfg, key, value)
         except Exception as exc:
-            print(f"[warn] failed to load config.json: {exc}")
+            print(f"[warn] failed to load config.json: {exc}", file=sys.stderr)
 
     env_map = {
         "HOST": ("host", str),
@@ -210,12 +292,22 @@ def load_config() -> AppConfig:
         "MIMO_COOKIE_FILE": ("cookie_file", str),
         "MIMO_MODEL": ("default_model", str),
         "MIMO_ENABLE_THINKING": ("enable_thinking", lambda v: v.lower() in ("1", "true", "yes")),
-        "MIMO_WEB_SEARCH": ("web_search_status", int),
+        "MIMO_WEB_SEARCH": ("web_search_status", _web_search_env),
         "MIMO_REACT_MODE": ("react_mode", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_MAX_QUERY_CHARS": ("max_query_chars", int),
+        "MIMO_UPLOAD_CONTEXT": ("upload_context", lambda v: v.lower() in ("1", "true", "yes")),
+        "MIMO_INLINE_QUERY_CHARS": ("inline_query_chars", int),
+        "MIMO_MAX_CONTEXT_CHARS": ("max_context_chars", int),
+        "MIMO_CONTEXT_FILE_NAME": ("context_file_name", str),
         "MIMO_MAX_TOOL_RESULT_CHARS": ("max_tool_result_chars", int),
         "MIMO_TOOL_REMINDER": ("tool_reminder", lambda v: v.lower() in ("1", "true", "yes")),
+        "MIMO_SYSTEM_AS_FILE": ("system_as_file", lambda v: v.lower() in ("1", "true", "yes")),
+        "MIMO_DEBUG_REQUESTS": ("debug_requests", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_CLEANUP_CONVERSATIONS": ("cleanup_conversations", lambda v: v.lower() in ("1", "true", "yes")),
+        "MIMO_SESSION_CONVERSATIONS": ("session_conversations", lambda v: v.lower() in ("1", "true", "yes")),
+        "MIMO_SESSION_TTL_MINUTES": ("session_ttl_minutes", int),
+        "MIMO_MAX_CONCURRENT_REQUESTS": ("max_concurrent_requests", int),
+        "MIMO_RATE_LIMIT_PER_MINUTE": ("rate_limit_per_minute", int),
         "MIMO_AUTO_CONTINUE": ("auto_continue", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_MAX_CONTINUATIONS": ("max_continuations", int),
         "MIMO_INCLUDE_REASONING": ("include_reasoning_nonstream", lambda v: v.lower() in ("1", "true", "yes")),
@@ -232,6 +324,9 @@ def load_config() -> AppConfig:
                 setattr(cfg, attr, cast(value))
             except Exception:
                 pass
+
+    # config.json may spell the mode by name ("auto"); keep the field numeric.
+    cfg.web_search_status = parse_web_search(cfg.web_search_status) or 0
 
     _enforce_auth(cfg)
     cfg.cookie = _load_cookie(cfg)

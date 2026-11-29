@@ -10,3 +10,4 @@ config.json
 .api_key
 *.log
 *.err
+Xiaomi_MiMo_Studio_resources/

@@ -8,9 +8,11 @@ Endpoints:
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
+import os
 import time
 import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
@@ -20,18 +22,21 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from config import CONFIG
-from content_handler import process_messages_for_mimo
-from mimo_client import MiMoError, mimo_client
-from tool_service import format_tools_system_prompt, parse_all_tool_calls
+from . import __version__
+from .config import CONFIG, parse_web_search
+from .content_handler import build_prompt
+from .errors import MiMoError
+from .mimo_client import mimo_client
+from .session_store import session_store
+from .tool_service import format_tools_system_prompt, parse_all_tool_calls
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)] [%(name)s] %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] [%(name)s] %(message)s")
 logger = logging.getLogger("mimo.server")
 
 app = FastAPI(
     title="Free MiMo API",
     description="OpenAI-compatible agent proxy for aistudio.xiaomimimo.com",
-    version="1.0.0",
+    version=__version__,
 )
 app.add_middleware(
     CORSMiddleware,
@@ -122,6 +127,43 @@ def verify_api_key(request: Request):
     return token
 
 
+_SESSION_HEADERS = (
+    "x-session-id",
+    "x-opencode-session",
+    "x-opencode-session-id",
+    "x-mimo-session",
+    "x-conversation-id",
+    "x-session",
+    "x-chat-id",
+)
+
+
+def _explicit_session_key(request: Optional[Request], body: Dict[str, Any]) -> Optional[str]:
+    """Session id from the client; last resort is a hash of the first user message."""
+    if request is not None:
+        for header in _SESSION_HEADERS:
+            value = request.headers.get(header)
+            if value and value.strip():
+                return session_store.session_id_key(value)
+    extra = body.get("mimo") if isinstance(body.get("mimo"), dict) else {}
+    raw = (
+        body.get("session_id")
+        or body.get("conversation_id")
+        or body.get("session")
+        or body.get("user")
+        or extra.get("session_id")
+        or extra.get("session")
+    )
+    key = session_store.session_id_key(raw)
+    if key:
+        return key
+
+    from .session_store import first_message_key
+
+    fallback = first_message_key(body.get("messages") or [])
+    return "first:" + fallback if fallback else None
+
+
 def map_model(requested: str) -> str:
     name = (requested or CONFIG.default_model).strip()
     if name in MODEL_ALIASES:
@@ -155,10 +197,7 @@ def _parse_extra_options(body: Dict[str, Any]) -> Dict[str, Any]:
     web_search = raw.get("web_search", raw.get("webSearchStatus"))
     if web_search is None and "web_search" in body:
         web_search = body.get("web_search")
-    try:
-        web_search_status = int(web_search) if web_search is not None else None
-    except (TypeError, ValueError):
-        web_search_status = None
+    web_search_status = parse_web_search(web_search)  # 0/1/2, a bool, or the site's names
 
     return {
         "enable_thinking": enable_thinking,
@@ -169,8 +208,34 @@ def _parse_extra_options(body: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _prepare(body: Dict[str, Any]) -> Dict[str, Any]:
-    messages = body.get("messages") or []
+_GREETINGS = frozenset({
+    "selam", "selamlar", "merhaba", "merhabalar", "hi", "hello", "hey", "yo",
+    "selam!", "merhaba!", "hi!", "hello!", "hey!",
+})
+
+
+def _is_greeting(messages: List[Dict[str, Any]]) -> bool:
+    """A bare greeting needs no tool schemas, no context file and no agent coaching."""
+    last = ""
+    for msg in reversed(messages):
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            content = msg.get("content")
+            if isinstance(content, str):
+                last = content.strip().lower()
+            break
+    if last not in _GREETINGS:
+        return False
+    return not any(
+        isinstance(msg, dict) and msg.get("role") in ("assistant", "tool")
+        for msg in messages
+    )
+
+
+def _prepare(
+    body: Dict[str, Any], messages: Optional[List[Dict[str, Any]]] = None
+) -> Dict[str, Any]:
+    if messages is None:
+        messages = body.get("messages") or []
     if not isinstance(messages, list) or not messages:
         raise HTTPException(status_code=400, detail="messages cannot be empty")
     tools = body.get("tools") or []
@@ -183,16 +248,22 @@ def _prepare(body: Dict[str, Any]) -> Dict[str, Any]:
         wanted = ((choice.get("function") or {}).get("name") or choice.get("name") or "").strip()
         if wanted:
             tools = [tool for tool in tools if ((tool.get("function") or tool).get("name") == wanted)]
+    if _is_greeting(messages):
+        # The IDE/CLI system prompt already defines the assistant. A plain
+        # greeting needs no tool schemas or uploaded context, which would make
+        # MiMo treat "selam" as a task and start poking around the project.
+        tools = []
+
     requested_model = body.get("model") or CONFIG.default_model
     upstream_model = map_model(requested_model)
     tools_prompt = format_tools_system_prompt(tools) if tools else ""
-    query = process_messages_for_mimo(messages, tools_prompt=tools_prompt, tools=tools)
+    prompt = build_prompt(messages, tools_prompt=tools_prompt, tools=tools)
     return {
         "messages": messages,
         "tools": tools,
         "requested_model": requested_model,
         "upstream_model": upstream_model,
-        "query": query,
+        "prompt": prompt,
         "options": _parse_extra_options(body),
         "stream": bool(body.get("stream", False)),
         "include_usage": bool((body.get("stream_options") or {}).get("include_usage", False)),
@@ -201,30 +272,44 @@ def _prepare(body: Dict[str, Any]) -> Dict[str, Any]:
 
 async def _upstream_events(prep: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any], None]:
     """Yield normalized upstream events, optionally continuing truncated answers."""
-    query = prep["query"]
+    prompt = prep["prompt"]
     options = dict(prep["options"])
     options["model"] = prep["upstream_model"]
     rounds = 0
     total_content = ""
+    sensitive_retried = False
 
     while True:
         finish: Optional[Dict[str, Any]] = None
         round_content = ""
-        async for event in mimo_client.stream_chat(query, **options):
-            if event.get("type") == "content":
-                round_content += event.get("delta", "")
-                total_content += event.get("delta", "")
-            elif event.get("type") == "finish":
-                finish = event
-            yield event
+        try:
+            async for event in mimo_client.stream_chat(prompt, **options):
+                if event.get("type") == "content":
+                    round_content += event.get("delta", "")
+                    total_content += event.get("delta", "")
+                elif event.get("type") == "finish":
+                    finish = event
+                    if event.get("dialog_id"):
+                        prep["last_dialogue_id"] = event["dialog_id"]
+                yield event
+        except MiMoError as exc:
+            if exc.code == "sensitive_query" and not round_content and not sensitive_retried:
+                # MiMo's moderator rejects agent/identity text in the message.
+                # Retry once with the system block in the attached file and a
+                # fresh conversation so the refused turn is not in its context.
+                sensitive_retried = True
+                prompt = prompt.with_system_in_file()
+                options.pop("conversation_id", None)
+                options.pop("previous_dialogue_id", None)
+                continue
+            raise
 
         truncated = bool(finish and finish.get("finish_reason") == "length")
         if not truncated or not CONFIG.auto_continue or rounds >= CONFIG.max_continuations:
             break
         rounds += 1
-        query = (
-            query
-            + "\n\n[ASSISTANT PARTIAL ANSWER]\n"
+        prompt = prompt.extended(
+            "\n\n[ASSISTANT PARTIAL ANSWER]\n"
             + total_content
             + "\n\n[INSTRUCTION]\n"
             + CONFIG.continuation_prompt
@@ -297,6 +382,13 @@ async def _complete_nonstream(prep: Dict[str, Any]) -> Dict[str, Any]:
             "total_tokens": prompt_tokens + completion_tokens,
         }
 
+    session = prep.get("session")
+    if session is not None:
+        emitted = [{"role": "assistant", "content": message.get("content") or "", "tool_calls": calls}]
+        await session_store.touch(
+            session, prep.get("all_messages") or [], emitted, prep.get("last_dialogue_id")
+        )
+
     return {
         "id": chat_id,
         "object": "chat.completion",
@@ -313,7 +405,7 @@ async def health():
     return {
         "status": "healthy",
         "service": "Free MiMo API",
-        "version": "1.0.0",
+        "version": __version__,
         "upstream": CONFIG.base_url,
         "default_model": CONFIG.default_model,
         "cookie_loaded": bool(CONFIG.cookie),
@@ -363,7 +455,67 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
-    prep = _prepare(body)
+    all_messages = body.get("messages") or []
+    if not isinstance(all_messages, list):
+        all_messages = []
+    from .session_store import request_fingerprint
+
+    session_key = _explicit_session_key(request, body)
+    req_fp = request_fingerprint(body)
+    if CONFIG.debug_requests:
+        try:
+            from .config import PROJECT_ROOT
+
+            with open(os.path.join(PROJECT_ROOT, ".debug_requests.log"), "a", encoding="utf-8") as handle:
+                handle.write(json.dumps({
+                    "t": time.time(),
+                    "headers": {
+                        k.lower(): v for k, v in request.headers.items()
+                        if k.lower().startswith("x-") or k.lower() in ("authorization", "user-agent")
+                    },
+                    "session_key": session_key,
+                    "req_fp": req_fp,
+                    "roles": [m.get("role") for m in all_messages if isinstance(m, dict)],
+                }, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+    session = None
+    created_session = False
+    # Per-session queue + global lock: parallel retries/title requests for the
+    # same chat must resolve to ONE conversation, not one each.
+    async with session_store.key_lock(session_key or req_fp), session_store.creation_lock:
+        if CONFIG.session_conversations:
+            # Identical request arriving twice (retry / title generation) must
+            # land on the session the first copy is already using.
+            session = session_store.resolve_request(req_fp)
+            if session is None:
+                session = await session_store.resolve(all_messages, session_key)
+            if session is None:
+                try:
+                    is_ultra = "ultraspeed" in map_model(body.get("model") or CONFIG.default_model).lower()
+                    conversation_id = mimo_client.new_conversation_id()
+                    await mimo_client.create_conversation(conversation_id, fastchat=is_ultra)
+                    key = session_key or "auto:" + uuid.uuid4().hex[:16]
+                    session = await session_store.register(
+                        key, conversation_id, all_messages, fastchat=is_ultra
+                    )
+                    created_session = True
+                except MiMoError as exc:
+                    # A conversation is an optimisation, not a requirement: still answer.
+                    logger.warning("MiMo conversation not created, answering without one: %s", exc.message)
+            if session is not None:
+                session_store.bind_request(req_fp, session)
+
+    upstream_messages = all_messages
+    if session is not None:
+        # The MiMo conversation already holds earlier turns; send only what is new.
+        upstream_messages = all_messages[session.processed_count:]
+        if not upstream_messages:
+            upstream_messages = all_messages[-1:]
+
+    prep = _prepare(body, messages=upstream_messages)
+    prep["all_messages"] = all_messages
+    prep["session"] = session
 
     # Authenticate before opening a stream so failures are proper HTTP errors.
     try:
@@ -371,8 +523,37 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
     except MiMoError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
+    if session is not None:
+        prep["options"]["conversation_id"] = session.conversation_id
+        if session.dialogue_id:
+            prep["options"]["previous_dialogue_id"] = session.dialogue_id
+
+    if CONFIG.session_conversations:
+        for expired in await session_store.expire_old():
+            asyncio.create_task(
+                mimo_client.delete_conversation(expired.conversation_id, expired.fastchat)
+            )
+
+    async def _drop_empty_session(has_answer: bool) -> None:
+        """A brand-new conversation with no answer would show up empty on MiMo's site."""
+        if not (created_session and session is not None) or has_answer:
+            return
+        await session_store.forget(session)
+        asyncio.create_task(
+            mimo_client.delete_conversation(session.conversation_id, session.fastchat)
+        )
+
     if not prep["stream"]:
-        return await _complete_nonstream(prep)
+        if session is not None:
+            await session.lock.acquire()
+        try:
+            return await _complete_nonstream(prep)
+        except Exception:
+            await _drop_empty_session(False)  # no response reached the client
+            raise
+        finally:
+            if session is not None:
+                session.lock.release()
 
     chat_id = f"chatcmpl-{uuid.uuid4().hex[:16]}"
     created = int(time.time())
@@ -382,6 +563,8 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
     async def event_generator() -> AsyncGenerator[str, None]:
         full_content = ""
         full_reasoning = ""
+        emitted_calls: List[Dict[str, Any]] = []
+        emitted_any = False
         usage: Dict[str, int] = {}
         finish_reason = "stop"
 
@@ -397,21 +580,30 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
                 payload.update(extra)
             return "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
 
+        locked = False
+        if session is not None:
+            await session.lock.acquire()
+            locked = True
         try:
             yield chunk({"role": "assistant"})
 
             async for event in _upstream_events(prep):
                 if await request.is_disconnected():
+                    await _drop_empty_session(emitted_any)
                     return
                 etype = event.get("type")
                 if etype == "content":
                     delta = event.get("delta", "")
                     full_content += delta
+                    if delta:
+                        emitted_any = True
                     if not tools:
                         yield chunk({"content": delta})
                 elif etype == "reasoning":
                     delta = event.get("delta", "")
                     full_reasoning += delta
+                    if delta:
+                        emitted_any = True
                     if CONFIG.emit_reasoning_stream:
                         yield chunk({"reasoning_content": delta})
                 elif etype == "usage" and event.get("usage"):
@@ -425,6 +617,7 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
                 source = full_content if full_content.strip() else full_reasoning
                 calls, prose = _tool_calls_or_none(source, tools)
                 if calls:
+                    emitted_calls = calls
                     if source is full_reasoning:
                         full_reasoning = ""
                     if prose:
@@ -438,6 +631,14 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
                 yield chunk({"content": full_reasoning})
                 full_content = full_reasoning
                 full_reasoning = ""
+
+            if session is not None:
+                await session_store.touch(
+                    session,
+                    prep.get("all_messages") or [],
+                    [{"role": "assistant", "content": full_content, "tool_calls": emitted_calls}],
+                    prep.get("last_dialogue_id"),
+                )
 
             final: Dict[str, Any] = {}
             if prep["include_usage"]:
@@ -453,14 +654,20 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
             yield chunk({}, finish_reason, final)
             yield "data: [DONE]\n\n"
         except MiMoError as exc:
+            await _drop_empty_session(emitted_any)
             error = {"error": {"message": exc.message, "type": _error_type(exc.status_code), "code": exc.status_code}}
             yield "data: " + json.dumps(error, ensure_ascii=False) + "\n\n"
             yield "data: [DONE]\n\n"
         except Exception as exc:  # noqa: BLE001 - stream must always terminate
             logger.exception("stream failure: %s", exc)
-            error = {"error": {"message": str(exc), "type": "api_error", "code": 500}}
+            await _drop_empty_session(emitted_any)
+            # Details stay in the log: str(exc) can carry paths and internals.
+            error = {"error": {"message": "Internal server error", "type": "api_error", "code": 500}}
             yield "data: " + json.dumps(error, ensure_ascii=False) + "\n\n"
             yield "data: [DONE]\n\n"
+        finally:
+            if locked and session is not None:
+                session.lock.release()
 
     return StreamingResponse(
         event_generator(),
@@ -542,7 +749,7 @@ def main() -> None:
     print(f"  upstream : {CONFIG.base_url}")
     print(f"  listen   : http://{CONFIG.host}:{CONFIG.port}")
     print(f"  model    : {CONFIG.default_model}")
-    print(f"  cookie   : {'loaded' if CONFIG.cookie else 'MISSING - run login_capture.py'}")
+    print(f"  cookie   : {'loaded' if CONFIG.cookie else 'MISSING - run python scripts/login_capture.py'}")
     print(f"  react    : {'on' if CONFIG.react_mode else 'off'} | thinking: {'on' if CONFIG.enable_thinking else 'off'}")
     print("=" * 62)
     uvicorn.run(app, host=CONFIG.host, port=CONFIG.port, log_level="info")

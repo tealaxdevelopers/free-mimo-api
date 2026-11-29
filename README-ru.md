@@ -17,7 +17,7 @@ Cookie-сессия · streaming · настоящий tool calling · без up
 
 > У MiMo Studio нет публичного chat API. Прокси использует те же эндпоинты,
 > что и сайт, а аутентификация — это cookie **залогиненной браузерной
-> сессии**. Один раз запусти `python login_capture.py`, войди в аккаунт, и
+> сессии**. Один раз запусти `python scripts/login_capture.py`, войди в аккаунт, и
 > cookie сохранятся в `cookies.json`. Когда сессия истекает, API отвечает
 > `401` — запусти захват снова или обнови `MIMO_COOKIE`.
 >
@@ -73,10 +73,10 @@ cd free-mimo-api
 pip install -r requirements.txt
 playwright install chromium
 
-python login_capture.py          # войди один раз; появится cookies.json
+python scripts/login_capture.py          # войди один раз; появится cookies.json
 cp config.example.json config.json    # Windows: copy config.example.json config.json
 
-python server.py
+python -m mimo_api
 ```
 
 Сервер:
@@ -100,7 +100,7 @@ curl http://127.0.0.1:8787/health
 ### Вариант 1 — захват через Playwright (рекомендуется)
 
 ```bash
-python login_capture.py
+python scripts/login_capture.py
 ```
 
 Откроется окно Chromium на MiMo Studio. Войди в тот Xiaomi-аккаунт, который
@@ -288,9 +288,13 @@ data: [DONE]
 | `cookie_file` | `MIMO_COOKIE_FILE` | `cookies.json` | JSON / Netscape / обычный cookie-файл |
 | `default_model` | `MIMO_MODEL` | `mimo-v2.6-flash` | upstream-модель |
 | `enable_thinking` | `MIMO_ENABLE_THINKING` | `true` | запрашивать thinking у MiMo |
-| `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0` выкл, `1` auto, `2` принудительно |
+| `web_search_status` | `MIMO_WEB_SEARCH` | `0` | `0`/`disabled` выкл, `1`/`auto`, `2`/`enabled` принудительно |
 | `react_mode` | `MIMO_REACT_MODE` | `false` | принудительно `/react/chat` (v3) вместо `/bot/chat` |
 | `max_query_chars` | `MIMO_MAX_QUERY_CHARS` | `96000` | лимит схлопнутого prompt |
+| `upload_context` | `MIMO_UPLOAD_CONTEXT` | `true` | загружать длинный prompt текстовым файлом вместо отправки в тексте |
+| `inline_query_chars` | `MIMO_INLINE_QUERY_CHARS` | `30000` | максимальный query в тексте; выше контекст уходит файлом |
+| `max_context_chars` | `MIMO_MAX_CONTEXT_CHARS` | `300000` | лимит загружаемого файла контекста |
+| `context_file_name` | `MIMO_CONTEXT_FILE_NAME` | `context.txt` | имя этого файла |
 | `max_tool_result_chars` | `MIMO_MAX_TOOL_RESULT_CHARS` | `24000` | лимит на вывод одного инструмента |
 | `tool_reminder` | `MIMO_TOOL_REMINDER` | `true` | добавить agent-напоминание в последний ход |
 | `cleanup_conversations` | `MIMO_CLEANUP_CONVERSATIONS` | `true` | удалять диалог MiMo после ответа |
@@ -317,6 +321,8 @@ data: [DONE]
 
 - `reasoning_effort: "none" | "off" | "minimal"` просит MiMo не думать.
 - `mimo.enable_thinking`, `mimo.web_search` переопределяют конфиг на запрос.
+  `web_search` принимает `0`/`1`/`2` или `disabled`/`auto`/`enabled`. Модели UltraSpeed всегда
+  работают без thinking и web search.
 - `tool_choice: "none"` убирает tools; именованная функция фильтрует список.
 - `max_tokens` передаётся как `maxTokens` (MiMo может проигнорировать).
 
@@ -364,7 +370,7 @@ data: [DONE]
         │  OpenAI-запрос
         ▼
 ┌─────────────────────────────────────┐
-│           FastAPI facade            │  server.py
+│           FastAPI facade            │  mimo_api/server.py
 │                                     │
 │  content_handler  → один query      │
 │  tool_service     → prompt + parser │
@@ -373,8 +379,28 @@ data: [DONE]
 └─────────────────────────────────────┘
         │  POST /open-apis/bot/chat     (v2)
         │  retry /open-apis/react/chat  (v3)
+        │  UltraSpeed: /fastchat/open-apis/bot/chat
         ▼
    aistudio.xiaomimimo.com
+```
+
+---
+
+## 📁 Структура проекта
+
+```
+mimo_api/              сам прокси, запускается `python -m mimo_api`
+  server.py            FastAPI-приложение и OpenAI-подобные эндпоинты
+  mimo_client.py       транспорт MiMo, загрузка файла контекста, fallback протокола, жизненный цикл диалога
+  prompt.py            Prompt: текст в запросе или файл контекста
+  stream.py            SSE-события → чистый content/reasoning (think, дедупликация повторов)
+  errors.py            MiMoError и родственные исключения
+  tool_service.py      tool-промпт и парсер tool call
+  content_handler.py   сообщения OpenAI → один upstream-запрос
+  config.py            config.json / переменные окружения / cookie
+  sse.py               инкрементальный SSE-парсер
+scripts/               login_capture.py, live_check.py, live_server_check.py, live_upload_check.py
+tests/                 набор pytest (сеть не нужна)
 ```
 
 ---
@@ -389,8 +415,11 @@ data: [DONE]
 | Создать диалог | `POST /open-apis/chat/conversation/save` | `{conversationId,title,type:"chat"}` |
 | Чат v2 | `POST /open-apis/bot/chat?xiaomichatbot_ph=...` | по умолчанию |
 | Чат v3 / react | `POST /open-apis/react/chat` | раскладка reasoning/tool-событий |
+| UltraSpeed | `POST /fastchat/open-apis/chat/conversation/save` · `/fastchat/open-apis/bot/chat` · `/fastchat/open-apis/chat/conversation/delete` | отдельный бэкенд; никогда не `react/chat`; `type` диалога по-прежнему `"chat"`; thinking и web search выключены |
 | Удалить диалог | `POST /open-apis/chat/conversation/delete` | тело `[conversationId]` |
 
+- `webSearchStatus` — строковый enum: `"disabled" | "auto" | "enabled"`. Сайт обрамляет inline-теги
+  `<think>` NUL-символами; прокси их вырезает.
 - `conversationId` и `msgId`: `md5(uuid + ms + random32)` → 32-символьный hex.
 - Эндпоинт чата **не подписывается**. Сайт подписывает только
   `/open-apis/user/feedback` через `X-Sign` / `X-Timestamp` / `X-Key-Epoch`.
@@ -408,18 +437,18 @@ data: [DONE]
 ## 🧪 Тестирование
 
 ```bash
+pip install -r requirements-dev.txt
 python -m pytest -q
-# 26 passed
 ```
 
 Живые проверки (нужен `cookies.json`):
 
 ```bash
-python live_check.py "ответь одним предложением"
-python live_server_check.py
+python scripts/live_check.py "ответь одним предложением"
+python scripts/live_server_check.py
 ```
 
-`live_server_check.py` прогоняет OpenAI facade end-to-end: non-stream контент,
+`scripts/live_server_check.py` прогоняет OpenAI facade end-to-end: non-stream контент,
 stream-текст, stream tool call и usage. Проверено на реальной сессии:
 
 - non-stream `2+2` → `"4"`
@@ -437,7 +466,7 @@ stream-текст, stream tool call и usage. Проверено на реаль
 API-ключа получить нельзя.
 
 **Cookie истекли — что делать?**
-Запусти `python login_capture.py` снова или экспортируй свежие cookie и задай
+Запусти `python scripts/login_capture.py` снова или экспортируй свежие cookie и задай
 `MIMO_COOKIE` / `MIMO_COOKIE_FILE`. Перезапусти сервер, чтобы он загрузил
 новые cookie.
 
@@ -464,10 +493,16 @@ API-ключа получить нельзя.
 Аккаунт ограничен (`451`/`461` upstream). Это состояние аккаунта, не баг
 прокси.
 
+**Получаю "Sorry, the text you sent is too long!".**
+MiMo отклоняет длинный текст запроса. Если prompt больше `inline_query_chars`, прокси загружает
+system prompt, описания инструментов и историю текстовым файлом (`context.txt`, та же загрузка, что в
+веб-интерфейсе) и автоматически переключается на это после такой ошибки. Если загрузка не удалась,
+используется более короткий prompt в тексте. Проверка: `python scripts/live_upload_check.py`;
+при необходимости уменьши `inline_query_chars`.
+
 **Поддерживаются ли изображения и файлы?**
-Пока нет. Текст и вывод инструментов поддерживаются полностью; вложения
-попадают в prompt с пометкой “omitted”. MiMo умеет загружать медиа, но прокси
-не загружает файлы клиента.
+Изображения и файлы клиента по-прежнему не передаются (в prompt остаётся пометка “omitted”). Прокси
+загружает только собственный файл контекста.
 
 **Можно ли выставить наружу?**
 Задай `api_key`. На внешнем bind пустой ключ генерируется автоматически и
@@ -484,11 +519,12 @@ API-ключа получить нельзя.
 
 - Изображения, аудио и файлы не загружаются; передаётся только текст.
 - Каждый запрос создаёт и удаляет диалог MiMo.
-- Очень длинные транскрипты сжимаются посередине на `max_query_chars`.
+- Prompt больше `inline_query_chars` уходит загруженным файлом контекста; самая старая часть транскрипта
+  сжимается только сверх `max_context_chars` (для текстовых попыток — `max_query_chars`).
 - `react_mode` экспериментален; v2 автоматически переходит на v3, если MiMo
   просит.
-- Изменения сайта могут переименовать эндпоинты или события; единственная
-  точка правки — `mimo_client.py`.
+- Изменения сайта могут переименовать эндпоинты или события; точки правки —
+  `mimo_api/mimo_client.py` (эндпоинты) и `mimo_api/stream.py` (имена событий).
 - Запросы расходуют квоты аккаунта MiMo.
 
 ---
@@ -496,8 +532,8 @@ API-ключа получить нельзя.
 ## 🔒 Безопасность
 
 - По умолчанию bind — `127.0.0.1`.
-- Внешний bind без `api_key` генерирует случайный ключ, печатает его и
-  сохраняет в `.api_key`.
+- Внешний bind без `api_key` генерирует случайный ключ и сохраняет его в
+  `.api_key`; в терминал выводится только замаскированный префикс.
 - `cookies.json` / `cookies.txt` содержат живой токен сессии и находятся в
   `.gitignore`. Не коммить и не передавай их.
 - CORS открыт для локальных инструментов; при внешнем доступе граница — это

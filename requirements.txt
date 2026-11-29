@@ -1,5 +1,5 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
 httpx>=0.27
+# only needed for scripts/login_capture.py (browser login); run `playwright install chromium` once
 playwright>=1.44
-pytest>=8.0
