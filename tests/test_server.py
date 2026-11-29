@@ -50,6 +50,7 @@ def test_nonstream_chat(monkeypatch):
     choice = body["choices"][0]
     assert choice["message"]["content"] == "hello world"
     assert choice["message"]["reasoning_content"] == "thinking"
+    assert choice["message"]["reasoning"] == "thinking"
     assert body["usage"]["total_tokens"] == 15
 
 
@@ -77,6 +78,42 @@ def test_stream_chat(monkeypatch):
     assert payloads[-1]["choices"][0]["finish_reason"] == "stop"
     assert any(p.get("usage", {}).get("total_tokens") == 15 for p in payloads)
     assert lines[-1] == "data: [DONE]"
+
+
+def test_stream_emits_thinking_for_every_model(monkeypatch):
+    async def generator(query, **kwargs):
+        yield {"type": "reasoning", "delta": "Let me think"}
+        yield {"type": "content", "delta": "done"}
+        yield {"type": "finish", "finish_reason": "stop"}
+
+    async def fake_check(force=False):
+        return {}
+
+    monkeypatch.setattr(server.mimo_client, "check_auth", fake_check)
+    monkeypatch.setattr(server.mimo_client, "stream_chat", generator)
+    client = TestClient(server.app)
+    with client.stream(
+        "POST",
+        "/v1/chat/completions",
+        json={
+            "model": "mimo-v2.6-pro-ultraspeed-studio",
+            "stream": True,
+            "messages": [{"role": "user", "content": "hi"}],
+        },
+    ) as response:
+        lines = [line for line in response.iter_lines() if line.startswith("data: {")]
+
+    payloads = [json.loads(line[6:]) for line in lines]
+    reasoning = [
+        p["choices"][0]["delta"] for p in payloads
+        if p["choices"][0]["delta"].get("reasoning_content")
+    ]
+    assert reasoning
+    assert all(d.get("reasoning") == d["reasoning_content"] for d in reasoning)
+    content = "".join(
+        p["choices"][0]["delta"].get("content", "") for p in payloads
+    )
+    assert content == "done"
 
 
 def test_stream_tool_calls(monkeypatch):

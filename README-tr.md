@@ -314,8 +314,9 @@ anahtarın bir ortam değişkeni karşılığı vardır.
 | `rate_limit_per_minute` | `MIMO_RATE_LIMIT_PER_MINUTE` | `0` | dakikadaki upstream istek sınırı; `0` = kapalı |
 | `auto_continue` | `MIMO_AUTO_CONTINUE` | `false` | kesilen cevabı sürdür |
 | `max_continuations` | `MIMO_MAX_CONTINUATIONS` | `2` | sürdürme turu |
-| `include_reasoning_nonstream` | `MIMO_INCLUDE_REASONING` | `true` | non-stream cevaba `reasoning_content` ekle |
-| `emit_reasoning_stream` | `MIMO_EMIT_REASONING_STREAM` | `false` | stream'de `reasoning_content` gönder |
+| `include_reasoning_nonstream` | `MIMO_INCLUDE_REASONING` | `true` | non-stream cevaba reasoning alanlarını ekle |
+| `emit_reasoning_stream` | `MIMO_EMIT_REASONING_STREAM` | `true` | stream'de thinking delta'larını gönder (tüm modeller) |
+| `emit_reasoning_alias` | `MIMO_EMIT_REASONING_ALIAS` | `true` | `reasoning_content` yanında `reasoning` alanını da gönder |
 | `request_timeout` | `MIMO_REQUEST_TIMEOUT` | `300` | upstream timeout, saniye |
 | `max_retries` | `MIMO_MAX_RETRIES` | `2` | transport / 429 / 5xx tekrar sayısı |
 | `proxy` | `MIMO_PROXY` | `null` | upstream HTTP proxy |

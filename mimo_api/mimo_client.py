@@ -541,8 +541,9 @@ class MiMoClient:
         thinking = CONFIG.enable_thinking if enable_thinking is None else _truthy(enable_thinking)
         web_search = _web_search_mode(CONFIG.web_search_status if web_search_status is None else web_search_status)
         if is_ultra:
-            # UltraSpeed runs without thinking/web search in the stock UI.
-            thinking, web_search = False, "disabled"
+            # The stock UI disables web search on UltraSpeed; thinking is kept
+            # on so reasoning deltas are available for every model.
+            web_search = "disabled"
         options = dict(
             temperature=temperature,
             top_p=top_p,

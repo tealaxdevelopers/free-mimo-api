@@ -132,7 +132,10 @@ class AppConfig:
 
     # Response shaping
     include_reasoning_nonstream: bool = True
-    emit_reasoning_stream: bool = False
+    # Emit thinking blocks in streaming responses too. Both field names are sent
+    # so OpenAI-compatible clients (OpenCode, Cline, Continue, ...) pick theirs.
+    emit_reasoning_stream: bool = True
+    emit_reasoning_alias: bool = True  # also send the `reasoning` delta/field
 
     # Transport
     request_timeout: float = 300.0
@@ -312,6 +315,7 @@ def load_config() -> AppConfig:
         "MIMO_MAX_CONTINUATIONS": ("max_continuations", int),
         "MIMO_INCLUDE_REASONING": ("include_reasoning_nonstream", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_EMIT_REASONING_STREAM": ("emit_reasoning_stream", lambda v: v.lower() in ("1", "true", "yes")),
+        "MIMO_EMIT_REASONING_ALIAS": ("emit_reasoning_alias", lambda v: v.lower() in ("1", "true", "yes")),
         "MIMO_REQUEST_TIMEOUT": ("request_timeout", float),
         "MIMO_CONNECT_TIMEOUT": ("connect_timeout", float),
         "MIMO_MAX_RETRIES": ("max_retries", int),

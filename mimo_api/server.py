@@ -372,6 +372,8 @@ async def _complete_nonstream(prep: Dict[str, Any]) -> Dict[str, Any]:
 
     if reasoning and CONFIG.include_reasoning_nonstream:
         message["reasoning_content"] = reasoning
+        if CONFIG.emit_reasoning_alias:
+            message["reasoning"] = reasoning
 
     if not usage:
         prompt_tokens = sum(_estimate_tokens(json.dumps(m, ensure_ascii=False)) for m in prep["messages"])
@@ -605,7 +607,10 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
                     if delta:
                         emitted_any = True
                     if CONFIG.emit_reasoning_stream:
-                        yield chunk({"reasoning_content": delta})
+                        reasoning_delta = {"reasoning_content": delta}
+                        if CONFIG.emit_reasoning_alias:
+                            reasoning_delta["reasoning"] = delta
+                        yield chunk(reasoning_delta)
                 elif etype == "usage" and event.get("usage"):
                     usage = event["usage"]
                 elif etype == "finish":
@@ -625,10 +630,13 @@ async def chat_completions(request: Request, auth=Depends(verify_api_key)):
                     yield chunk({"tool_calls": _indexed(calls)})
                     finish_reason = "tool_calls"
                 else:
-                    yield chunk({"content": full_content if full_content.strip() else full_reasoning})
+                    if not CONFIG.emit_reasoning_stream or source is not full_reasoning:
+                        yield chunk({"content": full_content if full_content.strip() else full_reasoning})
             elif not full_content.strip() and full_reasoning.strip():
-                # Preserve a thinking-only answer instead of returning empty content.
-                yield chunk({"content": full_reasoning})
+                # Preserve a thinking-only answer. When reasoning deltas were
+                # already streamed, don't repeat the same text as content.
+                if not CONFIG.emit_reasoning_stream:
+                    yield chunk({"content": full_reasoning})
                 full_content = full_reasoning
                 full_reasoning = ""
 

@@ -310,8 +310,9 @@ environment override.
 | `rate_limit_per_minute` | `MIMO_RATE_LIMIT_PER_MINUTE` | `0` | upstream requests per minute; `0` = off |
 | `auto_continue` | `MIMO_AUTO_CONTINUE` | `false` | continue truncated answers |
 | `max_continuations` | `MIMO_MAX_CONTINUATIONS` | `2` | continuation rounds |
-| `include_reasoning_nonstream` | `MIMO_INCLUDE_REASONING` | `true` | add `reasoning_content` to non-stream replies |
-| `emit_reasoning_stream` | `MIMO_EMIT_REASONING_STREAM` | `false` | stream `reasoning_content` deltas |
+| `include_reasoning_nonstream` | `MIMO_INCLUDE_REASONING` | `true` | add reasoning fields to non-stream replies |
+| `emit_reasoning_stream` | `MIMO_EMIT_REASONING_STREAM` | `true` | stream thinking deltas for every model |
+| `emit_reasoning_alias` | `MIMO_EMIT_REASONING_ALIAS` | `true` | send `reasoning` alongside `reasoning_content` |
 | `request_timeout` | `MIMO_REQUEST_TIMEOUT` | `300` | upstream timeout, seconds |
 | `max_retries` | `MIMO_MAX_RETRIES` | `2` | retries on transport / 429 / 5xx |
 | `proxy` | `MIMO_PROXY` | `null` | HTTP proxy for upstream |

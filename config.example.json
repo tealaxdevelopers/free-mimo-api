@@ -36,7 +36,8 @@
   "auto_continue": false,
   "max_continuations": 2,
   "include_reasoning_nonstream": true,
-  "emit_reasoning_stream": false,
+  "emit_reasoning_stream": true,
+  "emit_reasoning_alias": true,
   "request_timeout": 300,
   "connect_timeout": 20,
   "max_retries": 2

@@ -152,7 +152,7 @@ def test_ultra_runs_end_to_end_on_the_fastchat_backend(monkeypatch):
         }
     )
     client = make_client(monkeypatch, upstream)
-    # even if the caller asks for thinking / web search, UltraSpeed gets neither
+    # web search stays off for UltraSpeed; thinking is now available on every model
     events = asyncio.run(collect(client, model=ULTRA, enable_thinking=True, web_search_status=2))
 
     assert upstream.paths() == [
@@ -165,7 +165,7 @@ def test_ultra_runs_end_to_end_on_the_fastchat_backend(monkeypatch):
     assert save["type"] == "chat"  # the site sends "chat" for UltraSpeed too
     assert save["title"] == "UltraSpeed"
     assert chat["conversationId"] == cid
-    assert chat["modelConfig"] == {"enableThinking": False, "webSearchStatus": "disabled", "model": ULTRA}
+    assert chat["modelConfig"] == {"enableThinking": True, "webSearchStatus": "disabled", "model": ULTRA}
     assert delete == [cid]
     assert content_of(events) == "Merhaba"
 
